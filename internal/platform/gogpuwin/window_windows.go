@@ -3,6 +3,7 @@
 package gogpuwin
 
 import (
+	"fmt"
 	"image"
 	"log/slog"
 	"runtime"
@@ -70,9 +71,10 @@ type gogpuWindow struct {
 	frameMu      sync.Mutex
 	pendingFrame DrawFunc // 最近一帧绘制闭包（后写覆盖先写，OnDraw 消费后清空）
 
-	lastTray *image.Rectangle                // 仅适配器 goroutine 访问：最近锚定矩形（DPI 变化重锚）
-	canvas   *ggcanvas.Canvas                // 仅渲染线程访问；懒创建，DPI 变化由 canvas.Render 自动适配
-	winRect  atomic.Pointer[image.Rectangle] // 本窗口物理屏幕矩形（锚定后更新；钩子排除用）
+	lastTray   *image.Rectangle                // 仅适配器 goroutine 访问：最近锚定矩形（DPI 变化重锚）
+	canvas     *ggcanvas.Canvas                // 仅渲染线程访问；懒创建，DPI 变化由 canvas.Render 自动适配
+	winRect    atomic.Pointer[image.Rectangle] // 本窗口物理屏幕矩形（锚定后更新；钩子排除用）
+	diagLogged bool                            // 仅渲染线程访问：首帧后端诊断日志
 
 	hookMu sync.Mutex
 	hookFn func(code, wparam, lparam uintptr) uintptr // 防止回调被 GC
@@ -307,6 +309,17 @@ func (w *gogpuWindow) draw(app *gogpu.App, dc *gogpu.Context) {
 	scale := dc.ScaleFactor()
 	if scale <= 0 {
 		scale = 1
+	}
+	if !w.diagLogged {
+		w.diagLogged = true
+		pw, ph := dc.FramebufferSize()
+		// #361 FR1 诊断：记录实际渲染后端，便于确认表面是否走
+		// DX12 DirectComposition / premultiplied alpha（GLES/软件后端常降级 Opaque）。
+		w.logger.Info("gogpuwin: first draw",
+			"backend", dc.Backend(),
+			"scale", scale,
+			"framebuffer", fmt.Sprintf("%dx%d", pw, ph),
+		)
 	}
 	if w.canvas == nil {
 		c, err := ggcanvas.NewWithScale(app.GPUContextProvider(), w.opts.Width, w.opts.Height, scale)
