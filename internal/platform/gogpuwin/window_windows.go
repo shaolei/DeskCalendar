@@ -441,7 +441,12 @@ func (w *gogpuWindow) postKey(k int) {
 // WH_MOUSE_LL 钩子：检测鼠标在本窗口矩形外（且非托盘）按下时隐藏，托盘点击
 // 被排除 → 只产生 CmdToggle 单一意图，根除竞态。
 //
-// 排除本窗口不依赖 HWND 访问器：用锚定后记录的物理屏幕矩形做包含判断。
+// 排除判断：
+//   - 本窗口：用锚定后记录的物理屏幕矩形做包含判断（不依赖 HWND 访问器）；
+//   - 系统托盘：根窗口类名 Shell_TrayWnd；
+//   - 本进程其它窗口（systray 的 HWND_MESSAGE 窗口、托盘右键菜单/子菜单等）：
+//     按进程 ID 排除，避免「点菜单项被当成外部点击而隐藏弹窗」（真机：
+//     主题子菜单项位置在窗口矩形外时，切深色/跟随系统会误关窗口）。
 
 // installOutsideClickHook 安装全局低层鼠标钩子。必须在有消息泵的线程安装
 // （本适配器 goroutine 的 gogpu 主循环），钩子回调随消息泵派发。
@@ -506,7 +511,7 @@ func (w *gogpuWindow) outsideClickAt() bool {
 	}
 	packed := uintptr(uint32(pt.X)) | (uintptr(uint32(pt.Y)) << 32)
 	hwnd, _, _ := procWindowFromPoint.Call(packed)
-	return !isTrayWindow(hwnd)
+	return !isTrayWindow(hwnd) && !isOwnProcessWindow(hwnd)
 }
 
 // isTrayWindow 判断给定 hwnd 是否属于系统托盘（Shell_TrayWnd 根窗口）。
@@ -524,6 +529,16 @@ func isTrayWindow(hwnd uintptr) bool {
 		return false
 	}
 	return windows.UTF16ToString(buf[:n]) == "Shell_TrayWnd"
+}
+
+// isOwnProcessWindow 判断 hwnd 是否属于本进程（托盘窗口/上下文菜单/弹窗等）。
+func isOwnProcessWindow(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+	var pid uint32
+	procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	return pid == uint32(windows.GetCurrentProcessId())
 }
 
 // ---- 显示器查询（锚定用，物理像素） -----------------------------------------
@@ -568,14 +583,15 @@ const (
 )
 
 var (
-	user32                  = windows.NewLazySystemDLL("user32.dll")
-	procMonitorFromPoint    = user32.NewProc("MonitorFromPoint")
-	procGetMonitorInfo      = user32.NewProc("GetMonitorInfoW")
-	procSetWindowsHookEx    = user32.NewProc("SetWindowsHookExW")
-	procCallNextHookEx      = user32.NewProc("CallNextHookEx")
-	procUnhookWindowsHookEx = user32.NewProc("UnhookWindowsHookEx")
-	procGetCursorPos        = user32.NewProc("GetCursorPos")
-	procWindowFromPoint     = user32.NewProc("WindowFromPoint")
-	procGetAncestor         = user32.NewProc("GetAncestor")
-	procGetClassNameW       = user32.NewProc("GetClassNameW")
+	user32                       = windows.NewLazySystemDLL("user32.dll")
+	procMonitorFromPoint         = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfo           = user32.NewProc("GetMonitorInfoW")
+	procSetWindowsHookEx         = user32.NewProc("SetWindowsHookExW")
+	procCallNextHookEx           = user32.NewProc("CallNextHookEx")
+	procUnhookWindowsHookEx      = user32.NewProc("UnhookWindowsHookEx")
+	procGetCursorPos             = user32.NewProc("GetCursorPos")
+	procWindowFromPoint          = user32.NewProc("WindowFromPoint")
+	procGetAncestor              = user32.NewProc("GetAncestor")
+	procGetClassNameW            = user32.NewProc("GetClassNameW")
+	procGetWindowThreadProcessId = user32.NewProc("GetWindowThreadProcessId")
 )
