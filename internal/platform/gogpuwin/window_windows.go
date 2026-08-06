@@ -127,6 +127,7 @@ func (w *gogpuWindow) run(ready chan<- error) {
 		WithSize(w.opts.Width, w.opts.Height).
 		WithResizable(false).
 		WithFrameless(true).
+		WithTransparent(true). // 阶段 2：每像素 alpha（#361 FR1 真机验收）
 		WithVSync(false).
 		WithContinuousRender(false).
 		WithBackend(gogpu.BackendNative)

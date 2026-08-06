@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"image/color"
+	"sync/atomic"
 
 	"github.com/gogpu/gg"
 	"github.com/shaolei/DeskCalendar/internal/theme"
@@ -15,6 +16,8 @@ import (
 const (
 	DefaultWidth  = 360
 	DefaultHeight = 480
+	// PanelCornerRadius 面板圆角半径（逻辑像素，ADR-09 阶段 2）。
+	PanelCornerRadius = 16
 	// DefaultWeatherBandH 顶部天气带默认高度（逻辑像素）；app 经 RenderOptions
 	// 传入以保持 Render 与 HitTest 共用同一偏移（#149）。
 	DefaultWeatherBandH = 64
@@ -22,6 +25,16 @@ const (
 	// （opts.Todo != nil）时由 app 传入 >0，否则布局与旧版完全一致（向后兼容）。
 	DefaultTabStripH = 36
 )
+
+// panelAlpha 是 opaque() 统一使用的面板 alpha（ADR-09 阶段 2：主题色 alpha
+// 235~245，取 240；视觉上基本不透明但有通透感）。生产 Draw（透明窗口）保持
+// 240；旧 Render 包装（BitBlt/测试路径）临时切到 255 再复原，保证历史单测
+// 与视觉不变。atomic 仅为跨 goroutine 读写的安全余量（生产渲染线程/测试主线程）。
+var panelAlpha atomic.Uint32
+
+func init() {
+	panelAlpha.Store(240)
+}
 
 // RenderOptions 渲染参数（逻辑设计尺寸）。
 type RenderOptions struct {
@@ -58,13 +71,21 @@ type View interface {
 }
 
 // Draw 将完整面板绘制进调用方提供的 gg 上下文（逻辑坐标，96-DPI 基准）。
+// 阶段 2（ADR-09）生产路径：先裁剪出圆角区域（四角全透明），再用半透明主题色
+// 绘制，供 WithTransparent(true) 的每像素 alpha 表面直接合成；圆角外像素保持透明。
 // 内容交由各子视图 Draw 组合（CalendarView / TodoView / WeatherView）。
 // 两种调用方式：
 //   - ggcanvas 路径：dc 来自 ggcanvas.Canvas.Context()，已按设备缩放设置好 CTM，
 //     本函数不创建上下文、不重复 Scale；由适配器在渲染线程调用。
-//   - 测试/旧路径：Render 包装会先创建物理分辨率上下文并 dc.Scale(scale, scale)，
-//     再调用本函数，保证与旧行为一致（高 DPI 清晰、逻辑坐标绘制）。
+//   - 测试/旧路径：Render 包装调用内部 drawPanel（不圆角、不透明），保证与
+//     旧行为一致（高 DPI 清晰、逻辑坐标绘制）。
 func Draw(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme) {
+	drawPanel(dc, m, opts, th, true)
+}
+
+// drawPanel 是 Draw/Render 共用的绘制体。rounded=true 时裁剪圆角（生产透明
+// 窗口）；false 时保持整矩形（旧 Render 包装，配合 flattenAlpha 输出不透明方角）。
+func drawPanel(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme, rounded bool) {
 	w, h := opts.Width, opts.Height
 	if w <= 0 {
 		w = DefaultWidth
@@ -73,7 +94,14 @@ func Draw(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme) {
 		h = DefaultHeight
 	}
 
-	// 背景：实心不透明面板（MVP 无圆角/阴影，后续 DwmSetWindowAttribute 白嫖）。
+	if rounded {
+		// 圆角裁剪：此后所有绘制（背景/天气带/Tab 条/内容）都限制在圆角矩形内，
+		// 四角保持透明（阶段 2 透明窗口；gg 的 ClipRoundRect 会按设备缩放换算半径）。
+		dc.ClipRoundRect(0, 0, float64(w), float64(h), PanelCornerRadius)
+	}
+
+	// 背景：半透明圆角面板（alpha 由 opaque() 统一为 panelAlpha；阴影暂依赖
+	// gogpu frameless 的 DWM 阴影，见 ADR-09 阶段 2 视觉决策 A）。
 	dc.SetColor(opaque(th.Palette.Background))
 	dc.DrawRectangle(0, 0, float64(w), float64(h))
 	_ = dc.Fill()
@@ -111,10 +139,13 @@ func Draw(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme) {
 }
 
 // Render 用 gg 将完整面板光栅化为实心不透明 *image.RGBA（兼容旧路径/单测包装）。
-// 内部创建物理分辨率上下文并调用 Draw；返回的缓冲 alpha 全部置 255，
+// 内部创建物理分辨率上下文、临时切 panelAlpha=255、调用 drawPanel（不圆角）；
+// 返回的缓冲 alpha 全部置 255，
 // 与旧 win32 普通弹窗（DIBSection + BitBlt 忽略 alpha）兼容。
 // ggcanvas 生产路径不调用本函数，直接调 Draw + canvas.Render。
 func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
+	panelAlpha.Store(255)
+	defer panelAlpha.Store(240)
 	w, h := opts.Width, opts.Height
 	if w <= 0 {
 		w = DefaultWidth
@@ -146,7 +177,7 @@ func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
 	// 到物理像素（含文字——gg#2434 后 DrawString 尊重完整 CTM，按 deviceSize=
 	// faceSize*Scale 栅格化，故高 DPI 下文字同样清晰）。
 	dc.Scale(scale, scale)
-	Draw(dc, m, opts, th)
+	drawPanel(dc, m, opts, th, false)
 
 	// 取回 gg 写入的 *image.RGBA（Pixmap.ToImage 保证返回 *image.RGBA）。
 	img, ok := dc.Image().(*image.RGBA)
@@ -166,9 +197,11 @@ func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
 	return img
 }
 
-// opaque 将带 alpha 的主题色转为全不透明（MVP 窗口不透明）。
+// opaque 将带 alpha 的主题色转为面板统一 alpha（panelAlpha：生产 240，Render
+// 包装临时 255）。旧 BitBlt/测试路径由 Render 包装的 flattenAlpha 最终置回 255；
+// ggcanvas 生产路径（透明窗口）保留 240 的合成 alpha。
 func opaque(c color.RGBA) color.RGBA {
-	c.A = 255
+	c.A = uint8(panelAlpha.Load())
 	return c
 }
 
@@ -220,7 +253,8 @@ func drawTabStrip(dc *gg.Context, rect image.Rectangle, m Model, th *theme.Theme
 }
 
 // withAlpha 返回给定色但指定 alpha（0..255），用于同帧内半透明叠绘（如今日底色）。
-// 最终整图会被 flattenAlpha 置为不透明，故此处 alpha 仅影响同帧相对混合。
+// 阶段 2 透明窗口下该 alpha 直接参与表面合成；旧 Render 包装路径经 flattenAlpha
+// 置回不透明，故此处 alpha 主要影响同帧相对混合。
 func withAlpha(c color.RGBA, a uint8) color.RGBA {
 	c.A = a
 	return c
