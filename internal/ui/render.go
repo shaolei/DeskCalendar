@@ -28,15 +28,15 @@ const (
 	DefaultTabStripH = 36
 )
 
-// panelAlpha 是 opaque() 统一使用的面板 alpha。用户真机要求：面板要有明显
-// 通透感以便观察半透明合成是否生效（#361 FR1 验收），暂定 180（约 70% 不透明）；
-// 确认合成正常后可按视觉偏好调回 235~245。
+// panelAlpha 是 opaque() 统一使用的面板 alpha。透明合成验证通过后
+// （ADR-09 阶段 2），按用户视觉偏好定为 230（约 90% 不透明）：浅色主题
+// 文字清晰不模糊，深色主题保留轻微通透感；圆角外区域仍完全透明。
 // Render 包装（BitBlt/测试路径）临时切 255 保持历史单测；atomic 仅为跨
 // goroutine 读写的安全余量（生产渲染线程/测试主线程）。
 var panelAlpha atomic.Uint32
 
 func init() {
-	panelAlpha.Store(180)
+	panelAlpha.Store(230)
 }
 
 // RenderOptions 渲染参数（逻辑设计尺寸）。
@@ -106,8 +106,8 @@ func drawPanel(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme, rou
 		dc.ClipRoundRect(0, 0, float64(w), float64(h), PanelCornerRadius)
 	}
 
-	// 背景：半透明面板（alpha 由 opaque() 统一为 panelAlpha=180，真机观察用；
-	// 圆角由窗口 DWM 裁剪，阴影依赖 gogpu frameless 的 DWM 阴影，见 ADR-09 阶段 2）。
+	// 背景：半透明面板（alpha 由 opaque() 统一为 panelAlpha=230，约 90% 不透明；
+	// 圆角由窗口 DWM 裁剪，见 ADR-09 阶段 2）。
 	dc.SetColor(opaque(th.Palette.Background))
 	dc.DrawRectangle(0, 0, float64(w), float64(h))
 	_ = dc.Fill()
@@ -151,7 +151,7 @@ func drawPanel(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme, rou
 // ggcanvas 生产路径不调用本函数，直接调 Draw + canvas.Render。
 func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
 	panelAlpha.Store(255)
-	defer panelAlpha.Store(180)
+	defer panelAlpha.Store(230)
 	w, h := opts.Width, opts.Height
 	if w <= 0 {
 		w = DefaultWidth
@@ -203,7 +203,7 @@ func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
 	return img
 }
 
-// opaque 将带 alpha 的主题色转为面板统一 alpha（panelAlpha：生产 180，Render
+// opaque 将带 alpha 的主题色转为面板统一 alpha（panelAlpha：生产 230，Render
 // 包装临时 255）。旧 BitBlt/测试路径由 Render 包装的 flattenAlpha 最终置回 255；
 // ggcanvas 生产路径（透明窗口）保留 240 的合成 alpha。
 func opaque(c color.RGBA) color.RGBA {

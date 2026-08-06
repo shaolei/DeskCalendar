@@ -12,7 +12,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/gogpu/gg/integration/ggcanvas"
+	"github.com/gogpu/gg"
 	"github.com/gogpu/gogpu"
 	"github.com/gogpu/gpucontext"
 	"github.com/shaolei/DeskCalendar/internal/platform"
@@ -72,7 +72,9 @@ type gogpuWindow struct {
 	pendingFrame DrawFunc // 最近一帧绘制闭包（后写覆盖先写，OnDraw 消费后清空）
 
 	lastTray   *image.Rectangle                // 仅适配器 goroutine 访问：最近锚定矩形（DPI 变化重锚）
-	canvas     *ggcanvas.Canvas                // 仅渲染线程访问；懒创建，DPI 变化由 canvas.Render 自动适配
+	tex        *gogpu.Texture                  // 仅渲染线程访问：CPU 光栅化结果的 GPU 纹理
+	texW       int                             // 纹理物理宽（像素）
+	texH       int                             // 纹理物理高（像素）
 	winRect    atomic.Pointer[image.Rectangle] // 本窗口物理屏幕矩形（锚定后更新；钩子排除用）
 	diagLogged bool                            // 仅渲染线程访问：首帧后端诊断日志
 
@@ -305,7 +307,10 @@ func (w *gogpuWindow) handleResize(app *gogpu.App) {
 	}
 }
 
-// draw 在渲染线程把最近一帧画进 ggcanvas 并呈现（OnDraw 内调用）。
+// draw 在渲染线程把最近一帧 CPU 光栅化（gg）后以纹理呈现（OnDraw 内调用）。
+// 路径：ui.Draw → gg 纯 CPU 光栅化（premultiplied RGBA）→ gogpu 纹理 → PresentTexture。
+// 刻意绕开 ggcanvas 的 GPU 合成层：其 frameRendered 跨帧残留 / 读回 Porter-Duff over
+// 会把半透明内容逐帧叠加成不透明（ADR-09 阶段 2 真机定位）。
 func (w *gogpuWindow) draw(app *gogpu.App, dc *gogpu.Context) {
 	scale := dc.ScaleFactor()
 	if scale <= 0 {
@@ -322,24 +327,46 @@ func (w *gogpuWindow) draw(app *gogpu.App, dc *gogpu.Context) {
 			"framebuffer", fmt.Sprintf("%dx%d", pw, ph),
 		)
 	}
-	if w.canvas == nil {
-		c, err := ggcanvas.NewWithScale(app.GPUContextProvider(), w.opts.Width, w.opts.Height, scale)
-		if err != nil {
-			w.logger.Error("gogpuwin: create ggcanvas failed", "err", err)
-			return
-		}
-		w.canvas = c
-	}
-	if fn := w.takeFrame(); fn != nil {
-		if err := w.canvas.Draw(fn); err != nil {
-			w.logger.Warn("gogpuwin: canvas.Draw failed", "err", err)
-		}
-	}
-	if !w.canvas.IsDirty() {
+
+	fn := w.takeFrame()
+	if fn == nil {
 		return
 	}
-	if err := w.canvas.Render(dc.RenderTarget()); err != nil {
-		w.logger.Warn("gogpuwin: canvas.Render failed", "err", err)
+
+	// CPU 光栅化：逻辑尺寸 + 设备缩放（物理像素缓冲，premultiplied RGBA）。
+	cc := gg.NewContextWithScale(w.opts.Width, w.opts.Height, scale)
+	fn(cc)
+	rgba, ok := cc.Image().(*image.RGBA)
+	if !ok {
+		w.logger.Error("gogpuwin: gg CPU raster output is not *image.RGBA",
+			"type", fmt.Sprintf("%T", cc.Image()))
+		return
+	}
+
+	// 复用/重建 GPU 纹理（DPI 变化时重建）。
+	pw, ph := cc.PixelWidth(), cc.PixelHeight()
+	if w.tex == nil || w.texW != pw || w.texH != ph {
+		if w.tex != nil {
+			w.tex.Destroy()
+		}
+		t, err := dc.Renderer().NewTextureFromRGBA(pw, ph, rgba.Pix)
+		if err != nil {
+			w.logger.Error("gogpuwin: NewTextureFromRGBA failed", "err", err)
+			return
+		}
+		t.SetPremultiplied(true)
+		w.tex = t
+		w.texW, w.texH = pw, ph
+	} else if err := w.tex.UpdateData(rgba.Pix); err != nil {
+		w.logger.Error("gogpuwin: texture UpdateData failed", "err", err)
+		return
+	}
+
+	// 透明清屏 + 纹理呈现：LoadOpClear(0,0,0,0) 保证交换链每帧从透明开始，
+	// premultiplied 半透明内容由 DComp 直接合成到桌面。
+	dc.Clear(0, 0, 0, 0)
+	if err := dc.PresentTexture(w.tex); err != nil {
+		w.logger.Warn("gogpuwin: PresentTexture failed", "err", err)
 	}
 }
 
