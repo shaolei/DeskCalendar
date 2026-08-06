@@ -109,11 +109,13 @@ func (m *systrayTrayManager) renderMenu(sm *systray.Menu, menu *TrayMenu) {
 			m.renderMenu(sub, &TrayMenu{Items: it.Submenu})
 			sm.AddSubmenu(it.Label, sub)
 		case it.OnToggle != nil:
-			// v0.2.x：回调无参，但 *MenuItem.IsChecked() 是线程安全读，
-			// 直接读取当前勾选态传给 OnToggle，无需本地闭包记账（#15）。
+			// v0.2.x：点击回调无参，且 systray 自身不会翻转勾选态（真机 #4），
+			// 须在回调内手动 SetChecked 刷新原生菜单（走 SetMenuItemInfoW），
+			// 再把新勾选态传给 OnToggle；*MenuItem.IsChecked() 为线程安全读。
 			var item *systray.MenuItem
 			item = sm.AddCheckbox(it.Label, it.Checked, func() {
 				if it.OnToggle != nil {
+					item.SetChecked(!item.IsChecked())
 					it.OnToggle(item.IsChecked())
 				}
 			})

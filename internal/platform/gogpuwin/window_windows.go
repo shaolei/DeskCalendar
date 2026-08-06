@@ -24,6 +24,14 @@ const (
 	keyBack   = 0x08
 	keyTab    = 0x09
 	keyDelete = 0x2E
+
+	whMouseLL = 14 // WH_MOUSE_LL
+
+	wmLButtonDown = 0x0201
+	wmRButtonDown = 0x0204
+	wmMBtnDown    = 0x0207
+
+	gaRoot = 2 // GA_ROOT
 )
 
 type winCmdKind int
@@ -50,6 +58,7 @@ type winCmd struct {
 type gogpuWindow struct {
 	opts   Options
 	app    *gogpu.App // 仅在 ready 之后可读；run 结束前不再变
+	cfg    gogpu.Config
 	cmdCh  chan winCmd
 	done   chan error
 	logger *slog.Logger
@@ -61,8 +70,13 @@ type gogpuWindow struct {
 	frameMu      sync.Mutex
 	pendingFrame DrawFunc // 最近一帧绘制闭包（后写覆盖先写，OnDraw 消费后清空）
 
-	lastTray *image.Rectangle // 仅适配器 goroutine 访问：最近锚定矩形（DPI 变化重锚）
-	canvas   *ggcanvas.Canvas // 仅渲染线程访问；懒创建，DPI 变化由 canvas.Render 自动适配
+	lastTray *image.Rectangle                // 仅适配器 goroutine 访问：最近锚定矩形（DPI 变化重锚）
+	canvas   *ggcanvas.Canvas                // 仅渲染线程访问；懒创建，DPI 变化由 canvas.Render 自动适配
+	winRect  atomic.Pointer[image.Rectangle] // 本窗口物理屏幕矩形（锚定后更新；钩子排除用）
+
+	hookMu sync.Mutex
+	hookFn func(code, wparam, lparam uintptr) uintptr // 防止回调被 GC
+	hook   windows.Handle                             // 仅适配器 goroutine 访问
 
 	onClick      atomic.Pointer[func(int, int)]
 	onChar       atomic.Pointer[func(rune)]
@@ -116,6 +130,7 @@ func (w *gogpuWindow) run(ready chan<- error) {
 		WithVSync(false).
 		WithContinuousRender(false).
 		WithBackend(gogpu.BackendNative)
+	w.cfg = cfg
 	app := gogpu.NewApp(cfg)
 	w.app = app
 
@@ -158,28 +173,14 @@ func (w *gogpuWindow) run(ready chan<- error) {
 			}
 		}
 	})
-	es.OnFocus(func(focused bool) {
-		// 点击外部自动隐藏（ADR-09 缺口 2 决策 B）：失焦且当前可见 → 隐藏并回写
-		// 期望可见态。托盘点击是否触发失焦由真机验证；若出现竞态再补低层钩子。
-		if !focused && w.visible.CompareAndSwap(1, 0) {
-			if win := app.PrimaryWindow(); win != nil {
-				win.Hide()
-			}
-			w.fireDismissed()
-		}
-	})
 	es.OnResize(func(_ int, _ int) {
-		// DPI/尺寸变化：更新物理尺寸缓存、通知主循环重渲、按上次托盘矩形重锚。
-		if win := app.PrimaryWindow(); win != nil {
-			pw, ph := win.PhysicalSize()
-			w.physW.Store(int64(pw))
-			w.physH.Store(int64(ph))
-		}
-		if fn := w.onDPIChanged.Load(); fn != nil {
-			(*fn)()
-		}
-		if w.lastTray != nil {
-			w.anchor(app, w.lastTray)
+		w.handleResize(app)
+	})
+	app.OnAnyWindowClosed(func(_ gogpu.WindowID) {
+		// #5：Alt+F4 经 gogpu WM_CLOSE 销毁主窗口（v0.49.2 无拒绝关闭钩子）。
+		// 同步期望可见态为 false；下次 Show 时重建窗口。
+		if w.visible.CompareAndSwap(1, 0) {
+			w.fireDismissed()
 		}
 	})
 	app.OnUpdate(func(float64) {
@@ -190,6 +191,10 @@ func (w *gogpuWindow) run(ready chan<- error) {
 	})
 
 	ready <- nil
+	// #2：低层鼠标钩子必须在有消息泵的线程安装（本 goroutine 的 gogpu 主循环），
+	// 且仅对可见窗口生效；退出时卸载。
+	w.installOutsideClickHook()
+	defer w.uninstallOutsideClickHook()
 	err := app.Run()
 	w.app = nil
 	w.done <- err
@@ -203,6 +208,25 @@ func (w *gogpuWindow) drain(app *gogpu.App) {
 			switch c.kind {
 			case cmdShow:
 				if win := app.PrimaryWindow(); win != nil {
+					win.Show()
+				} else {
+					// #5：主窗口被 Alt+F4 销毁后重建（gogpu v0.49.2 的 WM_CLOSE
+					// 没有拒绝/隐藏钩子），并重新接线绘制与 DPI 事件。
+					nw, err := app.NewWindow(w.cfg)
+					if err != nil {
+						w.logger.Error("gogpuwin: recreate window failed", "err", err)
+						break
+					}
+					nw.SetOnDraw(func(dc *gogpu.Context) {
+						w.draw(app, dc)
+					})
+					nw.SetOnResize(func(_ int, _ int) {
+						w.handleResize(app)
+					})
+					win = nw
+					if w.lastTray != nil {
+						w.anchor(app, w.lastTray)
+					}
 					win.Show()
 				}
 			case cmdHide:
@@ -240,7 +264,27 @@ func (w *gogpuWindow) anchor(app *gogpu.App, r *image.Rectangle) {
 	tray := platform.Rect{X: r.Min.X, Y: r.Min.Y, W: r.Dx(), H: r.Dy()}
 	mon := monitorFromPoint(tray.X+tray.W/2, tray.Y+tray.H/2)
 	target := platform.AnchorAboveTray(pw, ph, w.opts.Margin, tray, mon)
+	w.winRect.Store(&image.Rectangle{
+		Min: image.Point{X: target.X, Y: target.Y},
+		Max: image.Point{X: target.X + target.W, Y: target.Y + target.H},
+	})
 	win.SetPosition(int(float64(target.X)/scale+0.5), int(float64(target.Y)/scale+0.5))
+}
+
+// handleResize 处理 DPI/尺寸变化（App 级 OnResize 与重建窗口的 SetOnResize 共用）：
+// 更新物理尺寸缓存、通知主循环重渲、按上次托盘矩形重锚。
+func (w *gogpuWindow) handleResize(app *gogpu.App) {
+	if win := app.PrimaryWindow(); win != nil {
+		pw, ph := win.PhysicalSize()
+		w.physW.Store(int64(pw))
+		w.physH.Store(int64(ph))
+	}
+	if fn := w.onDPIChanged.Load(); fn != nil {
+		(*fn)()
+	}
+	if w.lastTray != nil {
+		w.anchor(app, w.lastTray)
+	}
 }
 
 // draw 在渲染线程把最近一帧画进 ggcanvas 并呈现（OnDraw 内调用）。
@@ -376,6 +420,98 @@ func (w *gogpuWindow) postKey(k int) {
 	}
 }
 
+// ---- 点击外部关闭（低层鼠标钩子，#2 修复）----------------------------------
+//
+// 预案（ADR-09 缺口 2 决策 B→A）：OnFocus(false) 在真机上被托盘点击触发了
+// 「先隐藏再 Toggle」竞态（闪一下仍显示）。改用与旧 win32 后端相同的
+// WH_MOUSE_LL 钩子：检测鼠标在本窗口矩形外（且非托盘）按下时隐藏，托盘点击
+// 被排除 → 只产生 CmdToggle 单一意图，根除竞态。
+//
+// 排除本窗口不依赖 HWND 访问器：用锚定后记录的物理屏幕矩形做包含判断。
+
+// installOutsideClickHook 安装全局低层鼠标钩子。必须在有消息泵的线程安装
+// （本适配器 goroutine 的 gogpu 主循环），钩子回调随消息泵派发。
+func (w *gogpuWindow) installOutsideClickHook() {
+	w.hookMu.Lock()
+	defer w.hookMu.Unlock()
+	if w.hook != 0 {
+		return
+	}
+	w.hookFn = func(code, wparam, lparam uintptr) uintptr {
+		switch wparam {
+		case wmLButtonDown, wmRButtonDown, wmMBtnDown:
+			if w.outsideClickAt() {
+				if w.visible.CompareAndSwap(1, 0) {
+					if win := w.app.PrimaryWindow(); win != nil {
+						win.Hide()
+					}
+					w.fireDismissed()
+				}
+			}
+		}
+		r, _, _ := procCallNextHookEx.Call(0, code, wparam, lparam)
+		return r
+	}
+	h, _, _ := procSetWindowsHookEx.Call(
+		uintptr(whMouseLL),
+		windows.NewCallback(w.hookFn),
+		0, // hMod：低层钩子可传 0
+		0, // dwThreadId：0 = 全局
+	)
+	w.hook = windows.Handle(h)
+	if w.hook == 0 {
+		w.logger.Warn("gogpuwin: WH_MOUSE_LL install failed, outside-click close disabled")
+	}
+}
+
+func (w *gogpuWindow) uninstallOutsideClickHook() {
+	w.hookMu.Lock()
+	defer w.hookMu.Unlock()
+	if w.hook != 0 {
+		procUnhookWindowsHookEx.Call(uintptr(w.hook))
+		w.hook = 0
+	}
+	w.hookFn = nil
+}
+
+// outsideClickAt 判断当前光标是否属于「窗口外（且非托盘）」按下。窗口不可见时
+// 一律 false（隐藏态不动作）；未锚定（无矩形）时按外部处理（防御）。
+func (w *gogpuWindow) outsideClickAt() bool {
+	if w.visible.Load() != 1 {
+		return false
+	}
+	r := w.winRect.Load()
+	if r == nil {
+		return true
+	}
+	var pt point
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	if pt.X >= int32(r.Min.X) && pt.X < int32(r.Max.X) &&
+		pt.Y >= int32(r.Min.Y) && pt.Y < int32(r.Max.Y) {
+		return false // 点击本窗口内部
+	}
+	packed := uintptr(uint32(pt.X)) | (uintptr(uint32(pt.Y)) << 32)
+	hwnd, _, _ := procWindowFromPoint.Call(packed)
+	return !isTrayWindow(hwnd)
+}
+
+// isTrayWindow 判断给定 hwnd 是否属于系统托盘（Shell_TrayWnd 根窗口）。
+func isTrayWindow(hwnd uintptr) bool {
+	if hwnd == 0 {
+		return false
+	}
+	root, _, _ := procGetAncestor.Call(hwnd, uintptr(gaRoot))
+	if root == 0 {
+		return false
+	}
+	var buf [64]uint16
+	n, _, _ := procGetClassNameW.Call(root, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return false
+	}
+	return windows.UTF16ToString(buf[:n]) == "Shell_TrayWnd"
+}
+
 // ---- 显示器查询（锚定用，物理像素） -----------------------------------------
 
 type winMonitor struct{ work platform.Rect }
@@ -418,7 +554,14 @@ const (
 )
 
 var (
-	user32               = windows.NewLazySystemDLL("user32.dll")
-	procMonitorFromPoint = user32.NewProc("MonitorFromPoint")
-	procGetMonitorInfo   = user32.NewProc("GetMonitorInfoW")
+	user32                  = windows.NewLazySystemDLL("user32.dll")
+	procMonitorFromPoint    = user32.NewProc("MonitorFromPoint")
+	procGetMonitorInfo      = user32.NewProc("GetMonitorInfoW")
+	procSetWindowsHookEx    = user32.NewProc("SetWindowsHookExW")
+	procCallNextHookEx      = user32.NewProc("CallNextHookEx")
+	procUnhookWindowsHookEx = user32.NewProc("UnhookWindowsHookEx")
+	procGetCursorPos        = user32.NewProc("GetCursorPos")
+	procWindowFromPoint     = user32.NewProc("WindowFromPoint")
+	procGetAncestor         = user32.NewProc("GetAncestor")
+	procGetClassNameW       = user32.NewProc("GetClassNameW")
 )
