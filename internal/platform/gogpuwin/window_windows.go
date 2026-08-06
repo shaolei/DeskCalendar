@@ -129,7 +129,8 @@ func (w *gogpuWindow) run(ready chan<- error) {
 		WithSize(w.opts.Width, w.opts.Height).
 		WithResizable(false).
 		WithFrameless(true).
-		WithTransparent(true). // 阶段 2：每像素 alpha（#361 FR1 真机验收）
+		WithTransparent(true).                  // 阶段 2：每像素 alpha（#361 FR1 真机验收）
+		WithGraphicsAPI(gogpu.GraphicsAPIDX12). // 真机：Vulkan 表面未提供 Premultiplied → 强制 DX12 DirectComposition
 		WithVSync(false).
 		WithContinuousRender(false).
 		WithBackend(gogpu.BackendNative)
