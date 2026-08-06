@@ -1,12 +1,12 @@
-// Package app 负责进程级装配（wire）：把平台层托盘、窗口层 win32 弹窗、
+// Package app 负责进程级装配（wire）：把平台层托盘、窗口层 gogpu 后端、
 // shell 生命周期状态机接成可运行的双循环程序，并处理优雅退出。
 //
-// 路径 D / ADR-08：不依赖 gogpu.App / desktop.Run / gogpu/ui。窗口为自拥
-// WS_POPUP 普通弹窗（internal/platform/win32），其消息泵在专属 goroutine；
-// 托盘消息泵在独立 goroutine（platform.TrayManager.Run）；主 goroutine 运行
-// 命令分发循环，消费托盘经 channel 下发的 platform.TrayCommand，驱动
-// shell.Lifecycle.Handle —— 严守 ADR-02 双循环铁律：托盘 goroutine 只发命令，
-// 窗口操作经 Lifecycle 在主 goroutine 发起、最终由 SendMessage 派发到窗口线程。
+// ADR-09 阶段 1：窗口后端为 gogpu（internal/platform/gogpuwin），其专属
+// goroutine 跑 gogpu.App.Run 消息循环；托盘消息泵在独立 goroutine
+// （platform.TrayManager.Run）；主 goroutine 运行命令分发循环，消费托盘经
+// channel 下发的 platform.TrayCommand，驱动 shell.Lifecycle.Handle —— 严守
+// ADR-02 双循环铁律：托盘 goroutine 只发命令，窗口操作经 Lifecycle 在主
+// goroutine 发起、最终经 channel 派发到 gogpu 适配器 goroutine。
 package app
 
 import (
@@ -15,10 +15,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gogpu/gg"
 	"github.com/shaolei/DeskCalendar/internal/calendar"
 	"github.com/shaolei/DeskCalendar/internal/infra/config"
 	"github.com/shaolei/DeskCalendar/internal/platform"
-	"github.com/shaolei/DeskCalendar/internal/platform/win32"
+	"github.com/shaolei/DeskCalendar/internal/platform/gogpuwin"
 	"github.com/shaolei/DeskCalendar/internal/settings"
 	"github.com/shaolei/DeskCalendar/internal/shell"
 	"github.com/shaolei/DeskCalendar/internal/theme"
@@ -26,7 +27,6 @@ import (
 	"github.com/shaolei/DeskCalendar/internal/ui"
 	"github.com/shaolei/DeskCalendar/internal/weather"
 )
-
 
 // Options 是 Run 的装配选项。生产环境由 main 填充；测试可注入 fake。
 type Options struct {
@@ -60,11 +60,17 @@ type Options struct {
 	Todo *todo.Service
 }
 
-// presenter 是额外具备像素推送能力的窗口（win32.WindowController 满足；
-// 测试 fakeWindow 可补充 Present 实现）。
+// presenter 是额外具备像素推送能力的窗口（旧 win32 后端/测试 fakeWindow 满足）。
 type presenter interface {
 	shell.WindowController
 	Present(b *image.RGBA)
+}
+
+// frameWindow 是额外具备「按帧投递绘制闭包」能力的窗口（gogpuwin 生产后端
+// 实现；测试 fakeWindow 未实现 → 走旧 Present 路径）。生产渲染经 PostFrame
+// 把模型快照绘制闭包交给渲染线程（ggcanvas），避免跨线程触碰像素缓冲。
+type frameWindow interface {
+	PostFrame(fn gogpuwin.DrawFunc)
 }
 
 // clicker 是额外具备左键点击回调能力的窗口（win32.WindowController 满足；
@@ -136,14 +142,15 @@ func (n *todoNotifier) Notify(ctx context.Context, title, body string) error {
 // Run 装配并启动双循环，返回即代表进程退出（优雅或非优雅）。
 //
 // 启动顺序（路径 D）：
-//  1. 构造窗口（内部启动窗口线程消息泵）、托盘管理器、自启/主题管理器。
+//  1. 构造窗口（gogpu 后端在专属 goroutine 跑 App.Run 消息循环）、托盘管理器。
 //  2. 接线生命周期（anchor=托盘矩形；persist=写 config；quit=取消 ctx）。
 //  3. 构造托盘右键菜单（settings.BuildTrayMenu：显示/隐藏、显示农历/节假日、
 //     开机启动复选框、主题子菜单、退出），回调经 SendCommand 向主循环下发命令
 //     或改 config + 副作用。
 //  4. 设置托盘图标/提示，注册左键单击 → CmdToggle。
 //  5. go tray.Run(ctx, menu)（托盘消息泵，独立 goroutine，渲染菜单）。
-//  6. 主循环 select cmdCh：消费命令 → lifecycle.Handle；StateQuit → 清理并返回。
+//  6. 主循环 select cmdCh：消费命令 → lifecycle.Handle；渲染经 PostFrame
+//     （生产 ggcanvas）/旧 Present（测试 fake）推送；StateQuit → 清理并返回。
 func Run(opts Options) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -152,21 +159,23 @@ func Run(opts Options) error {
 		c := config.Default()
 		opts.Config = &c
 	}
-	// 装配窗口与托盘，并检测窗口是否支持 Present（像素推送）。
+	// 装配窗口与托盘，并检测窗口的渲染能力（生产 frameWindow / 测试 presenter）。
 	win := opts.Window
 	if win == nil {
-		win = win32.NewWindow(win32.Options{
+		win = gogpuwin.NewWindow(gogpuwin.Options{
 			Width:  opts.Width,
 			Height: opts.Height,
 			Margin: opts.Margin,
 		})
 	}
 	pr, canPresent := win.(presenter)
-	// dpiAware 断言（#41 高 DPI）：仅 win32 真实窗口支持 PhysicalSize，用来反算
+	fw, canFrame := win.(frameWindow)
+	canRender := canPresent || canFrame
+	// dpiAware 断言（#41 高 DPI）：仅真实窗口支持 PhysicalSize，用来反算
 	// 渲染 Scale = 物理宽 / 逻辑宽。测试 fakeWindow 不支持 → getScale 留 nil，
 	// render() 时 Scale=0（逻辑分辨率渲染），与既有单测行为完全一致（向后兼容）。
-	// 注意：getScale 在主循环/render 闭包中调用，读取的是 win32 原子化的 dibW，
-	// 故换屏期间并发读取也安全（S1 范畴）。
+	// 注意：生产 ggcanvas 路径不使用该 Scale（画布自管设备缩放），此值仅供旧
+	// Render 包装路径（测试）使用。
 	var getScale func() float64
 	if da, ok := win.(dpiAware); ok {
 		getScale = func() float64 {
@@ -223,9 +232,10 @@ func Run(opts Options) error {
 	editing := false
 	selectedTodoID := ""
 
-	// 渲染闭包：model → ui.Render → Present。依赖非空时可用（测试可注入 fake）。
+	// 渲染闭包：model → 生产 PostFrame(绘制闭包) / 旧路径 ui.Render → Present。
+	// 依赖非空时可用（测试可注入 fake）。
 	render := func() {
-		if pr == nil || opts.Calendar == nil || opts.Theme == nil {
+		if !canRender || opts.Calendar == nil || opts.Theme == nil {
 			return
 		}
 		grid := opts.Calendar.MonthGrid()
@@ -262,13 +272,12 @@ func Run(opts Options) error {
 		}
 		// RenderOptions 与 HitTest 共用：天气带 + Tab 条 + 当前视图 + 待办条数，
 		// 保证「画在哪、点哪」一致（#113/#148）。
-		// Scale（#41 高 DPI）：仅在真实 win32 窗口下经 getScale 反算非 0，使
-		// ui.Render 产出与 DIB 1:1 的物理位图（清晰）；fake/未支持时为 0（逻辑分辨率）。
+		// Scale（#41 高 DPI）：仅旧 Render 包装路径使用（见 getScale 注释）。
 		var scale float64
 		if getScale != nil {
 			scale = getScale()
 		}
-		bmp := ui.Render(model, ui.RenderOptions{
+		ropts := ui.RenderOptions{
 			Width:        opts.Width,
 			Height:       opts.Height,
 			WeatherBandH: weatherBandH,
@@ -276,7 +285,15 @@ func Run(opts Options) error {
 			ViewMode:     viewMode,
 			TodoCount:    todoCount,
 			Scale:        scale,
-		}, opts.Theme.Current())
+		}
+		th := opts.Theme.Current() // 主线程取主题快照，渲染线程只读
+		if fw != nil {
+			fw.PostFrame(func(dc *gg.Context) {
+				ui.Draw(dc, model, ropts, th)
+			})
+			return
+		}
+		bmp := ui.Render(model, ropts, th)
 		pr.Present(bmp)
 	}
 	render() // 预渲初始帧，使首次 Show 瞬间有画面。
@@ -332,7 +349,7 @@ func Run(opts Options) error {
 				_ = persist()
 			}
 		}
-		if canPresent && win.Visible() {
+		if canRender && win.Visible() {
 			render()
 		}
 		return true
@@ -409,7 +426,7 @@ func Run(opts Options) error {
 			return
 		}
 		// #114：状态变更后重渲，今日/选中高亮（IsToday/IsSelected 描边）即时刷新。
-		if canPresent && win.Visible() {
+		if canRender && win.Visible() {
 			render()
 		}
 	}
@@ -567,7 +584,7 @@ func Run(opts Options) error {
 
 	// 主题跟随：系统浅/深切换经 Watch 推送；转发为 CmdRender 命令，由主循环
 	// 重渲（不在本 goroutine 读写共享状态，S1 单写者）。
-	if canPresent && opts.Theme != nil {
+	if canRender && opts.Theme != nil {
 		go func() {
 			ch := opts.Theme.Watch(ctx)
 			for range ch {
@@ -606,7 +623,7 @@ func Run(opts Options) error {
 		default:
 			return
 		}
-		if canPresent && win.Visible() {
+		if canRender && win.Visible() {
 			render()
 		}
 	}
@@ -660,7 +677,7 @@ func Run(opts Options) error {
 				return nil
 			}
 			// 窗口显示后重渲，确保显示的是最新月/主题/显示开关。
-			if canPresent && win.Visible() {
+			if canRender && win.Visible() {
 				render()
 			}
 		case p := <-clickCh:
@@ -670,7 +687,7 @@ func Run(opts Options) error {
 			// #148：字符输入 → 仅待办视图下追加到草稿（单写者）。
 			if viewMode == ui.ViewTodo && opts.Todo != nil {
 				draft += string(r)
-				if canPresent && win.Visible() {
+				if canRender && win.Visible() {
 					render()
 				}
 			}
@@ -680,7 +697,7 @@ func Run(opts Options) error {
 		case <-redrawCh:
 			// #41 高 DPI：换屏后 DIB 已按新 DPI 重建，重渲使 gg 位图以新物理
 			// 分辨率产出、与 DIB 1:1 清晰。仅在窗口可见时重渲（隐藏时无需像素）。
-			if canPresent && win.Visible() {
+			if canRender && win.Visible() {
 				render()
 			}
 		case <-dismissedCh:
@@ -694,7 +711,7 @@ func Run(opts Options) error {
 		case <-quitCh:
 			// 可靠退出路径（S4 根治）：经 quitCh 必达，不受 cmdCh 缓冲影响。
 			life.Handle(platform.CmdQuit, win) // 置 StateQuit + 持久化配置 + 取消 ctx
-			win.Quit() // 显式收口窗口线程（N1）
+			win.Quit()                         // 显式收口窗口线程（N1）
 			tray.Remove()
 			return nil
 		case <-ctx.Done():

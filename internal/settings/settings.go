@@ -48,16 +48,15 @@ func (d Deps) ctx() context.Context {
 //	显示节假日         [✓ checkbox]
 //	开机启动           [✓ checkbox]
 //	------------------
-//	浅色               (CmdThemeLight)
-//	深色               (CmdThemeDark)
-//	跟随系统           (CmdThemeSystem)
+//	主题 ▸
+//	  浅色             (CmdThemeLight)
+//	  深色             (CmdThemeDark)
+//	  跟随系统         (CmdThemeSystem)
 //	------------------
 //	退出               (CmdQuit)
 //
-// 注：主题三选项平铺为顶层项（不再用子菜单）。原因：gogpu/systray v0.1.2 的
-// showContextMenu 按顶层索引 t.menu.Items[ret-1] 派发点击，但 populateMenu 对
-// 子菜单项用「每级独立 1-based ID」，含子菜单时整张菜单派发错乱，连带「退出」等
-// 顶层项点击失效（#150）。平铺后规避该库已知 bug，所有项点击均正确派发 OnClick。
+// 注：主题使用子菜单。gogpu/systray v0.2.2 已修复子菜单 ID 冲突（#12），
+// 此前 v0.1.2 下子菜单派发错乱导致「退出」失效（#150），已随升级清除平铺 workaround。
 func BuildTrayMenu(d Deps) *platform.TrayMenu {
 	cfg := d.Config
 	if cfg == nil {
@@ -83,27 +82,32 @@ func BuildTrayMenu(d Deps) *platform.TrayMenu {
 				OnToggle: func(checked bool) { d.SendCmd(platform.CmdToggleLunar) },
 			},
 			{
-				Label:   "显示节假日",
-				Checked: cfg.Display.ShowHoliday,
+				Label:    "显示节假日",
+				Checked:  cfg.Display.ShowHoliday,
 				OnToggle: func(checked bool) { d.SendCmd(platform.CmdToggleHoliday) },
 			},
 			{
-				Label:   "开机启动",
-				Checked: autoChecked,
+				Label:    "开机启动",
+				Checked:  autoChecked,
 				OnToggle: func(checked bool) { d.SendCmd(platform.CmdToggleStartup) },
 			},
 			{Separator: true},
 			{
-				Label:   "浅色",
-				OnClick: d.applyTheme("light"),
-			},
-			{
-				Label:   "深色",
-				OnClick: d.applyTheme("dark"),
-			},
-			{
-				Label:   "跟随系统",
-				OnClick: d.applyTheme("system"),
+				Label: "主题",
+				Submenu: []*platform.MenuItem{
+					{
+						Label:   "浅色",
+						OnClick: d.applyTheme("light"),
+					},
+					{
+						Label:   "深色",
+						OnClick: d.applyTheme("dark"),
+					},
+					{
+						Label:   "跟随系统",
+						OnClick: d.applyTheme("system"),
+					},
+				},
 			},
 			{Separator: true},
 			{
@@ -115,8 +119,7 @@ func BuildTrayMenu(d Deps) *platform.TrayMenu {
 }
 
 // applyTheme 返回主题项点击回调：仅投递命令，由主循环写 Config.Theme.Mode
-// + ApplyMode + 持久化（单写者，settings 不触主题/配置写）。主题项平铺为顶层项
-// （见 BuildTrayMenu 注释），规避 systray 子菜单 ID 冲突 bug。
+// + ApplyMode + 持久化（单写者，settings 不触主题/配置写）。
 func (d Deps) applyTheme(mode string) func() {
 	return func() { d.SendCmd(cmdForMode(mode)) }
 }

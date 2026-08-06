@@ -7,7 +7,7 @@ import (
 	"github.com/gogpu/systray"
 )
 
-// systrayTrayManager 基于 gogpu/systray 的真实托盘实现（零 CGO）。
+// systrayTrayManager 基于 gogpu/systray v0.2.x 的真实托盘实现（零 CGO）。
 //
 // 线程模型（#147 修复，真机首跑暴露）：gogpu/systray 的 systray.New() 内部会
 // 创建 HWND_MESSAGE 窗口（Create），而该窗口的消息必须由创建它的同一线程的
@@ -16,6 +16,11 @@ import (
 // 导致的跨线程——否则图标不显示、点击/TaskbarCreated 回调收不到。
 // SetIcon 等在 Run 之前由 app 主 goroutine 调用，此处仅缓存，待 Run goroutine
 // 内 New 后应用。
+//
+// v0.2.x 变化（ADR-09）：Add/AddCheckbox/AddSubmenu 返回 *MenuItem，支持动态
+// SetChecked/IsChecked；子菜单 ID 冲突（#12）、子菜单动态更新（#13）、
+// Remove() 后 Run() 退出（#14）均已在 v0.2.2~v0.2.4 修复，故删除旧 workaround
+// （平铺主题项 #150、checkbox 闭包记账），恢复真实子菜单与 IsChecked 读取。
 type systrayTrayManager struct {
 	tray    *systray.SystemTray
 	icon    []byte
@@ -104,13 +109,13 @@ func (m *systrayTrayManager) renderMenu(sm *systray.Menu, menu *TrayMenu) {
 			m.renderMenu(sub, &TrayMenu{Items: it.Submenu})
 			sm.AddSubmenu(it.Label, sub)
 		case it.OnToggle != nil:
-			// gogpu/systray 的 AddCheckbox 回调无参，需本地跟踪切换态，
-			// 把「新勾选态」传给 OnToggle（保证多次点击正确翻转）。
-			state := it.Checked
-			fn := it.OnToggle
-			sm.AddCheckbox(it.Label, it.Checked, func() {
-				state = !state
-				fn(state)
+			// v0.2.x：回调无参，但 *MenuItem.IsChecked() 是线程安全读，
+			// 直接读取当前勾选态传给 OnToggle，无需本地闭包记账（#15）。
+			var item *systray.MenuItem
+			item = sm.AddCheckbox(it.Label, it.Checked, func() {
+				if it.OnToggle != nil {
+					it.OnToggle(item.IsChecked())
+				}
 			})
 		default:
 			fn := it.OnClick
@@ -121,7 +126,7 @@ func (m *systrayTrayManager) renderMenu(sm *systray.Menu, menu *TrayMenu) {
 
 func (m *systrayTrayManager) Remove() error {
 	if m.tray != nil {
-		m.tray.Remove()
+		m.tray.Remove() // v0.2.3+ 线程安全；Windows 经 PostMessage(WM_CLOSE) 正确收口
 	}
 	return nil
 }

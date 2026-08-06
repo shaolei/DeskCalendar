@@ -57,10 +57,14 @@ type View interface {
 	OnHide()
 }
 
-// Render 用 gg 将完整面板光栅化为实心不透明 *image.RGBA（路径 D MVP：方角不透明）。
-// 内容交由各子视图 Draw 组合（MVP 仅 CalendarView）。返回的缓冲 alpha 全部置 255，
-// 与 win32 普通弹窗（DIBSection + BitBlt 忽略 alpha）兼容。
-func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
+// Draw 将完整面板绘制进调用方提供的 gg 上下文（逻辑坐标，96-DPI 基准）。
+// 内容交由各子视图 Draw 组合（CalendarView / TodoView / WeatherView）。
+// 两种调用方式：
+//   - ggcanvas 路径：dc 来自 ggcanvas.Canvas.Context()，已按设备缩放设置好 CTM，
+//     本函数不创建上下文、不重复 Scale；由适配器在渲染线程调用。
+//   - 测试/旧路径：Render 包装会先创建物理分辨率上下文并 dc.Scale(scale, scale)，
+//     再调用本函数，保证与旧行为一致（高 DPI 清晰、逻辑坐标绘制）。
+func Draw(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme) {
 	w, h := opts.Width, opts.Height
 	if w <= 0 {
 		w = DefaultWidth
@@ -68,30 +72,6 @@ func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
 	if h <= 0 {
 		h = DefaultHeight
 	}
-	// 物理缩放比：>0 时按物理像素创建上下文（#41 高 DPI 清晰）；≤0 退化为 1.0。
-	scale := opts.Scale
-	if scale <= 0 {
-		scale = 1
-	}
-	// 物理像素尺寸（与 win32 DIB 同尺寸，blitScaled 退化为 1:1 直拷，无缩放模糊）。
-	// round 与 win32.scaleLogical 一致（半值进位）；app 侧 Scale 由 物理宽/逻辑宽 反算，
-	// 此处 round(逻辑*Scale)≈物理宽，确保位图与 DIB 恰好 1:1。
-	pw := int(float64(w)*scale + 0.5)
-	ph := int(float64(h)*scale + 0.5)
-	if pw <= 0 {
-		pw = w
-	}
-	if ph <= 0 {
-		ph = h
-	}
-	// 自建上下文（gg 内部 Pixmap 持有真实像素缓冲）；绘制后经 dc.Image() 取回
-	// 其 *image.RGBA。注意：不可回填传入的 image.NewRGBA——NewContextForImage 会
-	// 把图像拷入独立 Pixmap，原始 img 不会被写入（实测全黑）。
-	dc := gg.NewContext(pw, ph)
-	// CTM 缩放：之后所有 Draw 调用以逻辑坐标（96-DPI 基准）表达，gg 自动映射
-	// 到物理像素（含文字——gg#2434 后 DrawString 尊重完整 CTM，按 deviceSize=
-	// faceSize*Scale 栅格化，故高 DPI 下文字同样清晰）。
-	dc.Scale(scale, scale)
 
 	// 背景：实心不透明面板（MVP 无圆角/阴影，后续 DwmSetWindowAttribute 白嫖）。
 	dc.SetColor(opaque(th.Palette.Background))
@@ -128,6 +108,45 @@ func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
 		var cv CalendarView
 		cv.Draw(dc, image.Rect(0, contentTop, w, h), m, th)
 	}
+}
+
+// Render 用 gg 将完整面板光栅化为实心不透明 *image.RGBA（兼容旧路径/单测包装）。
+// 内部创建物理分辨率上下文并调用 Draw；返回的缓冲 alpha 全部置 255，
+// 与旧 win32 普通弹窗（DIBSection + BitBlt 忽略 alpha）兼容。
+// ggcanvas 生产路径不调用本函数，直接调 Draw + canvas.Render。
+func Render(m Model, opts RenderOptions, th *theme.Theme) *image.RGBA {
+	w, h := opts.Width, opts.Height
+	if w <= 0 {
+		w = DefaultWidth
+	}
+	if h <= 0 {
+		h = DefaultHeight
+	}
+	// 物理缩放比：>0 时按物理像素创建上下文（#41 高 DPI 清晰）；≤0 退化为 1.0。
+	scale := opts.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	// 物理像素尺寸（与 win32 DIB 同尺寸，blitScaled 退化为 1:1 直拷，无缩放模糊）。
+	// round 与 win32.scaleLogical 一致（半值进位）；app 侧 Scale 由 物理宽/逻辑宽 反算，
+	// 此处 round(逻辑*Scale)≈物理宽，确保位图与 DIB 恰好 1:1。
+	pw := int(float64(w)*scale + 0.5)
+	ph := int(float64(h)*scale + 0.5)
+	if pw <= 0 {
+		pw = w
+	}
+	if ph <= 0 {
+		ph = h
+	}
+	// 自建上下文（gg 内部 Pixmap 持有真实像素缓冲）；绘制后经 dc.Image() 取回
+	// 其 *image.RGBA。注意：不可回填传入的 image.NewRGBA——NewContextForImage 会
+	// 把图像拷入独立 Pixmap，原始 img 不会被写入（实测全黑）。
+	dc := gg.NewContext(pw, ph)
+	// CTM 缩放：之后所有 Draw 调用以逻辑坐标（96-DPI 基准）表达，gg 自动映射
+	// 到物理像素（含文字——gg#2434 后 DrawString 尊重完整 CTM，按 deviceSize=
+	// faceSize*Scale 栅格化，故高 DPI 下文字同样清晰）。
+	dc.Scale(scale, scale)
+	Draw(dc, m, opts, th)
 
 	// 取回 gg 写入的 *image.RGBA（Pixmap.ToImage 保证返回 *image.RGBA）。
 	img, ok := dc.Image().(*image.RGBA)

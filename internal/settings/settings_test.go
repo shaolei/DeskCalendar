@@ -51,9 +51,8 @@ func TestBuildTrayMenu_Structure(t *testing.T) {
 		}
 		labels = append(labels, it.Label)
 	}
-	// 主题三选项已平铺为顶层项（不再以「主题」子菜单呈现），规避 systray
-	// v0.1.2 子菜单点击派发 bug（见 settings.BuildTrayMenu 注释）。
-	want := []string{"显示/隐藏", "---", "显示农历", "显示节假日", "开机启动", "---", "浅色", "深色", "跟随系统", "---", "退出"}
+	// 主题以「主题」子菜单呈现（systray v0.2.2 已修复子菜单 ID 冲突）。
+	want := []string{"显示/隐藏", "---", "显示农历", "显示节假日", "开机启动", "---", "主题", "---", "退出"}
 	if len(labels) != len(want) {
 		t.Fatalf("menu labels = %v, want %v", labels, want)
 	}
@@ -67,10 +66,14 @@ func TestBuildTrayMenu_Structure(t *testing.T) {
 	if ln := findItem(menu.Items, "显示农历"); ln == nil || !ln.Checked {
 		t.Errorf("显示农历 checkbox should be checked by default (ShowLunar=true)")
 	}
-	// 主题三选项应平铺为顶层项（无 Submenu）。
+	// 主题应为顶层子菜单项，三选项在其内且不再嵌套。
+	theme := findItem(menu.Items, "主题")
+	if theme == nil || theme.Submenu == nil {
+		t.Fatal("主题 should be a top-level submenu item")
+	}
 	for _, label := range []string{"浅色", "深色", "跟随系统"} {
-		if it := findItem(menu.Items, label); it == nil || it.Submenu != nil {
-			t.Errorf("主题项 %q 应平铺为顶层项（无 Submenu）", label)
+		if it := findItem(theme.Submenu, label); it == nil || it.Submenu != nil {
+			t.Errorf("主题子项 %q 应在主题子菜单内且无再嵌套", label)
 		}
 	}
 }
@@ -107,8 +110,8 @@ func TestBuildTrayMenu_AutoStartSendsCommand(t *testing.T) {
 	}
 }
 
-// TestBuildTrayMenu_ThemeSelectSendsCommand 验证主题项（平铺为顶层）仅投递对应
-// 命令，不直改 Config.Theme.Mode（单写者）。主题实际应用由 app.Run 主循环落地。
+// TestBuildTrayMenu_ThemeSelectSendsCommand 验证主题子菜单项仅投递对应命令，
+// 不直改 Config.Theme.Mode（单写者）。主题实际应用由 app.Run 主循环落地。
 func TestBuildTrayMenu_ThemeSelectSendsCommand(t *testing.T) {
 	cfg := config.Default() // Mode=system
 	d, last := newDeps(&cfg)
