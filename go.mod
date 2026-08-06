@@ -19,6 +19,10 @@ require (
 	github.com/gogpu/systray v0.2.6
 )
 
+// ADR-09 阶段 1 本地补丁：Windows WM_CLOSE 拒绝后重置 shouldClose，
+// 使弹窗 Alt+F4 走「隐藏」而非销毁主窗口（上游 PR 待提交，合入后移除 replace）。
+replace github.com/gogpu/gogpu => D:\workspace\github\gogpu
+
 require (
 	github.com/go-webgpu/goffi v0.6.3 // indirect
 	github.com/go-webgpu/webgpu v0.5.5 // indirect

@@ -177,10 +177,24 @@ func (w *gogpuWindow) run(ready chan<- error) {
 		w.handleResize(app)
 	})
 	app.OnAnyWindowClosed(func(_ gogpu.WindowID) {
-		// #5：Alt+F4 经 gogpu WM_CLOSE 销毁主窗口（v0.49.2 无拒绝关闭钩子）。
-		// 同步期望可见态为 false；下次 Show 时重建窗口。
+		// #5 防御兜底：若窗口因任何原因被销毁（本地补丁已让 Alt+F4 走隐藏，
+		// 正常不会触发），同步期望可见态为 false；下次 Show 时重建窗口。
 		if w.visible.CompareAndSwap(1, 0) {
 			w.fireDismissed()
+		}
+	})
+	// #5 修复（本地 fork 补丁 codex/wm-close-reject）：SetOnClose 返回 false
+	// 时 gogpu 会重置 shouldClose 且不销毁窗口——Alt+F4 由此走「隐藏」而非
+	// 销毁，消息循环与 WakeUp 通道保持存活。
+	app.OnSurfaceAvailable(func() {
+		if win := app.PrimaryWindow(); win != nil {
+			win.SetOnClose(func() bool {
+				if w.visible.CompareAndSwap(1, 0) {
+					win.Hide()
+					w.fireDismissed()
+				}
+				return false
+			})
 		}
 	})
 	app.OnUpdate(func(float64) {
@@ -210,8 +224,8 @@ func (w *gogpuWindow) drain(app *gogpu.App) {
 				if win := app.PrimaryWindow(); win != nil {
 					win.Show()
 				} else {
-					// #5：主窗口被 Alt+F4 销毁后重建（gogpu v0.49.2 的 WM_CLOSE
-					// 没有拒绝/隐藏钩子），并重新接线绘制与 DPI 事件。
+					// #5 防御兜底：主窗口缺失时重建（本地补丁下 Alt+F4 不会销毁，
+					// 此分支仅在异常销毁路径触发），并重新接线绘制与 DPI 事件。
 					nw, err := app.NewWindow(w.cfg)
 					if err != nil {
 						w.logger.Error("gogpuwin: recreate window failed", "err", err)
