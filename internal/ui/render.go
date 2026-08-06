@@ -17,6 +17,8 @@ const (
 	DefaultWidth  = 360
 	DefaultHeight = 480
 	// PanelCornerRadius 面板圆角半径（逻辑像素，ADR-09 阶段 2）。
+	// 当前生产路径不再自绘圆角（由窗口 DWM 圆角裁剪，见 Draw 注释）；
+	// 保留该常量供后续 HWND 补丁（自绘圆角 + HitTestTransparent）使用。
 	PanelCornerRadius = 16
 	// DefaultWeatherBandH 顶部天气带默认高度（逻辑像素）；app 经 RenderOptions
 	// 传入以保持 Render 与 HitTest 共用同一偏移（#149）。
@@ -26,14 +28,14 @@ const (
 	DefaultTabStripH = 36
 )
 
-// panelAlpha 是 opaque() 统一使用的面板 alpha（ADR-09 阶段 2：主题色 alpha
-// 235~245，取 240；视觉上基本不透明但有通透感）。生产 Draw（透明窗口）保持
-// 240；旧 Render 包装（BitBlt/测试路径）临时切到 255 再复原，保证历史单测
-// 与视觉不变。atomic 仅为跨 goroutine 读写的安全余量（生产渲染线程/测试主线程）。
+// panelAlpha 是 opaque() 统一使用的面板 alpha。用户真机确认：面板本体不需要
+// 通透感（alpha=255 不透明），只需四角全透明（由窗口 DWM 圆角裁剪实现）。
+// Render 包装（BitBlt/测试路径）也使用 255；atomic 仅为跨 goroutine 读写的
+// 安全余量（生产渲染线程/测试主线程）。
 var panelAlpha atomic.Uint32
 
 func init() {
-	panelAlpha.Store(240)
+	panelAlpha.Store(255)
 }
 
 // RenderOptions 渲染参数（逻辑设计尺寸）。
@@ -71,8 +73,10 @@ type View interface {
 }
 
 // Draw 将完整面板绘制进调用方提供的 gg 上下文（逻辑坐标，96-DPI 基准）。
-// 阶段 2（ADR-09）生产路径：先裁剪出圆角区域（四角全透明），再用半透明主题色
-// 绘制，供 WithTransparent(true) 的每像素 alpha 表面直接合成；圆角外像素保持透明。
+// 阶段 2（ADR-09）生产路径：面板整矩形**不透明**绘制，四角透明由窗口自身的
+// DWM 圆角裁剪提供（用户真机确认：自绘 16px 圆角与窗口圆角不重合会出现
+// “未填满窗口圆角”的月牙）。供 WithTransparent(true) 的每像素 alpha 表面
+// 直接合成。
 // 内容交由各子视图 Draw 组合（CalendarView / TodoView / WeatherView）。
 // 两种调用方式：
 //   - ggcanvas 路径：dc 来自 ggcanvas.Canvas.Context()，已按设备缩放设置好 CTM，
@@ -80,11 +84,12 @@ type View interface {
 //   - 测试/旧路径：Render 包装调用内部 drawPanel（不圆角、不透明），保证与
 //     旧行为一致（高 DPI 清晰、逻辑坐标绘制）。
 func Draw(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme) {
-	drawPanel(dc, m, opts, th, true)
+	drawPanel(dc, m, opts, th, false)
 }
 
-// drawPanel 是 Draw/Render 共用的绘制体。rounded=true 时裁剪圆角（生产透明
-// 窗口）；false 时保持整矩形（旧 Render 包装，配合 flattenAlpha 输出不透明方角）。
+// drawPanel 是 Draw/Render 共用的绘制体。rounded 参数为预留：后续 HWND 补丁
+// （自绘圆角 + HitTestTransparent）可切 true；当前生产与 Render 包装均为 false
+// （整矩形不透明，圆角由窗口 DWM 裁剪）。
 func drawPanel(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme, rounded bool) {
 	w, h := opts.Width, opts.Height
 	if w <= 0 {
@@ -100,8 +105,8 @@ func drawPanel(dc *gg.Context, m Model, opts RenderOptions, th *theme.Theme, rou
 		dc.ClipRoundRect(0, 0, float64(w), float64(h), PanelCornerRadius)
 	}
 
-	// 背景：半透明圆角面板（alpha 由 opaque() 统一为 panelAlpha；阴影暂依赖
-	// gogpu frameless 的 DWM 阴影，见 ADR-09 阶段 2 视觉决策 A）。
+	// 背景：不透明面板（alpha 由 opaque() 统一为 panelAlpha=255；圆角由窗口
+	// DWM 裁剪，阴影依赖 gogpu frameless 的 DWM 阴影，见 ADR-09 阶段 2）。
 	dc.SetColor(opaque(th.Palette.Background))
 	dc.DrawRectangle(0, 0, float64(w), float64(h))
 	_ = dc.Fill()
