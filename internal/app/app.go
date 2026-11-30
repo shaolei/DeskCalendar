@@ -14,6 +14,7 @@ package app
 
 import (
 	"context"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -58,6 +59,9 @@ type app struct {
 	opts    Options
 	cfg     *config.Config
 	cfgPath string
+	// ctx 是进程生命周期上下文：退出时取消，用来收口后台刷新。
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	theme    *theme.ThemeProvider
 	calendar calendar.CalendarService
@@ -76,7 +80,9 @@ type app struct {
 
 // Run 装配并启动 mygo 应用，返回即代表进程退出。
 func Run(opts Options) error {
-	a := &app{opts: opts}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &app{opts: opts, ctx: ctx, cancel: cancel}
 
 	cfg := opts.Config
 	if cfg == nil {
@@ -114,6 +120,10 @@ func Run(opts Options) error {
 		if a.tray != nil {
 			a.tray.Destroy()
 		}
+		if a.weather != nil {
+			a.weather.Stop()
+		}
+		a.cancel()
 		_ = config.Save(a.cfgPath, *a.cfg)
 	})
 
@@ -141,17 +151,22 @@ func (a *app) ready() {
 	a.panel = a.newPanel()
 
 	menu := a.buildMenu()
-	// Windows/macOS：左键切换面板，右键弹出菜单；Linux 的 AppIndicator 只有
-	// 菜单、没有点击事件，故直接把菜单挂到图标上作为唯一入口。
-	tray.OnClick(a.toggle)
-	tray.OnRightClick(func() {
-		if a.panel != nil {
-			a.panel.Hide()
-		}
+	// 左键切换面板、右键弹出菜单。Linux 的 AppIndicator 只支持菜单、不提供点击
+	// 事件与图标位置，故把菜单直接挂到图标上作为唯一入口（面板从屏幕中央弹出）。
+	if runtime.GOOS == "linux" {
 		tray.SetMenu(menu)
-		defer tray.SetMenu(nil)
-		tray.PopUpMenu()
-	})
+	} else {
+		tray.OnClick(a.toggle)
+		tray.OnRightClick(func() {
+			if a.panel != nil {
+				a.panel.Hide()
+			}
+			// 菜单只在此次弹出期间挂载，保证之后的左键仍可切换面板。
+			tray.SetMenu(menu)
+			defer tray.SetMenu(nil)
+			tray.PopUpMenu()
+		})
+	}
 
 	if a.weather != nil {
 		a.weather.SetOnUpdate(func() {
@@ -159,7 +174,7 @@ func (a *app) ready() {
 				a.panel.Update(func() { a.refreshModel() })
 			}
 		})
-		go a.weather.Start(context.Background())
+		go a.weather.Start(a.ctx)
 	}
 	a.startMidnightRefresh()
 
@@ -418,6 +433,7 @@ func (a *app) toggle() {
 }
 
 // startMidnightRefresh 在每日 00:00 重建模型，使「今天」高亮跨午夜后自动纠正。
+// 进程退出（a.ctx 取消）时立即收口，杜绝 goroutine 泄漏。
 func (a *app) startMidnightRefresh() {
 	go func() {
 		for {
@@ -425,7 +441,12 @@ func (a *app) startMidnightRefresh() {
 			next := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).
 				AddDate(0, 0, 1)
 			timer := time.NewTimer(time.Until(next))
-			<-timer.C
+			select {
+			case <-a.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			if a.panel == nil {
 				return
 			}
