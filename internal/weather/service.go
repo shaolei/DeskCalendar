@@ -108,11 +108,17 @@ func (s *Service) Refresh(ctx context.Context) {
 		old, _, gerr := s.cache.Get(s.loc, time.Now())
 		s.mu.Lock()
 		if gerr == nil && old != nil {
+			// 缓存只存实况（不含预报）：保留进程内已有的预报列表，避免一次瞬时
+			// 失败就把「今/明/后」三天预报清空（预报与实况同源，同样只是旧了）。
 			s.current = old
-			s.forecast = nil
 			s.stale = true
 			s.status = StatusStale
 			logger.Warn("weather: degrade to cache", "err", err)
+		} else if s.current != nil {
+			// 无缓存但内存里还有上一轮数据：同样降级展示，不清空。
+			s.stale = true
+			s.status = StatusStale
+			logger.Warn("weather: refresh failed, keep previous data", "err", err)
 		} else {
 			s.current = nil
 			s.forecast = nil

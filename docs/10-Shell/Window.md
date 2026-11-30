@@ -2,6 +2,8 @@
 
 > 版本：v1.0-draft ｜ 最后更新：2026-07-09 ｜ 模块归属：10-Shell / Phase3 切片 #9 ｜ 包名：`win32`（`internal/platform/win32`）
 
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文件描述的窗口/渲染/托盘实现已被 **ADR-10（迁移至 mygo）** 取代——自建 Win32 窗口、gg 光栅、gogpu/systray 全部移除；现在的面板由 mygo 的 `Flyout` + 原生控件树实现，详见 `docs/ADR-10-迁移至mygo.md` 与 `docs/90-UI/PanelView.md`。本文件保留作历史设计与领域契约参考。
+
 本篇描述路径 D（ADR-08）下的窗口层：对 **自拥 win32 普通弹窗** 的封装，对外暴露 `WindowController` 接口（`Show` / `Hide` / `AnchorAboveTray` / `Visible` / `Present`）。MVP 目标是一个 **不透明、固定尺寸、方角的 WS_POPUP + WS_EX_TOPMOST 弹窗**，通过 `DIBSection` + `WM_PAINT`/`BitBlt` 推送 `internal/ui`（gg）产出的像素，比 POC 的 layered 窗口更简、无 premultiplied-alpha 坑。
 
 **铁律（ADR-02 双循环）**：窗口方法只在「窗口线程」执行；托盘 goroutine 永不直调窗口，必须经 channel 命令交由窗口线程消费。窗口线程即运行消息泵的专属 goroutine，所有 `Show/Hide/AnchorAboveTray/Present` 经 `SendMessage` 派发自定义 `WM_USER+*` 消息到达该线程——无需 `runtime.LockOSThread`（该 goroutine 的唯一职责就是消息泵）。

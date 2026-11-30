@@ -18,7 +18,7 @@ type Dispatcher struct {
 	droppedTotal atomic.Uint64
 }
 
-// NewDispatcher 创建分发器；channel 带缓冲以避免生产者（如 systray goroutine）阻塞。
+// NewDispatcher 创建分发器；channel 带缓冲以避免生产者（如后台刷新 goroutine）阻塞。
 // logger 为 nil 时退化为无日志（log.Nop）。
 func NewDispatcher(stores *Stores, logger log.Logger) *Dispatcher {
 	if logger == nil {
@@ -35,7 +35,7 @@ func NewDispatcher(stores *Stores, logger log.Logger) *Dispatcher {
 // 避免生产者因 channel 满而阻塞。
 //
 // 设计决策（S3 审查结论）：缓冲取 64，而非阻塞等待。理由：
-//  1. 命令来自 systray goroutine / 定时器 / 输入意图，全部为「瞬时用户意图」，
+//  1. 命令来自后台 goroutine / 定时器 / 输入意图，全部为「瞬时用户意图」，
 //     若阻塞生产者会拖慢托盘响应与主循环；丢一条过期命令比卡住 UI 体验更可接受。
 //  2. 在 60fps 主循环 Pump 下，64 条缓冲足以吸收瞬时峰值——实测几乎不可达满。
 //  3. 丢弃被计数（DroppedTotal）而非静默：运维可观测，若长期 >0 再上调缓冲。

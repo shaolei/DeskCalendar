@@ -1,6 +1,9 @@
 # 20-Platform · Startup（开机自启）
 
 > 版本：v1.0-draft ｜ 最后更新：2026-07-07
+
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文件描述的窗口/渲染/托盘实现已被 **ADR-10（迁移至 mygo）** 取代——自建 Win32 窗口、gg 光栅、gogpu/systray 全部移除；现在的面板由 mygo 的 `Flyout` + 原生控件树实现，详见 `docs/ADR-10-迁移至mygo.md` 与 `docs/90-UI/PanelView.md`。本文件保留作历史设计与领域契约参考。
+
 > 关联：`02-开发规范.md` §8（注册表仅当前用户）｜ MVP 最小设置面板
 
 ## 1. 📦 package 设计

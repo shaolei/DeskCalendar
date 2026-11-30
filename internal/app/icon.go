@@ -13,16 +13,16 @@ func defaultIcon() []byte {
 	const s = 32
 	img := image.NewRGBA(image.Rect(0, 0, s, s))
 
-	accent     := color.NRGBA{0x4C, 0x8D, 0xFF, 0xFF} // 品牌蓝（正文区底色）
-	header     := color.NRGBA{0x35, 0x6E, 0xD6, 0xFF} // 略深蓝（顶部标题栏）
-	white      := color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}
+	accent := color.NRGBA{0x4C, 0x8D, 0xFF, 0xFF} // 品牌蓝（正文区底色）
+	header := color.NRGBA{0x35, 0x6E, 0xD6, 0xFF} // 略深蓝（顶部标题栏）
+	white := color.NRGBA{0xFF, 0xFF, 0xFF, 0xFF}
 	transparent := color.NRGBA{0x00, 0x00, 0x00, 0x00}
 
 	const (
 		x0, y0, x1, y1 = 2, 2, 30, 30 // 外框（留 2px 边距）
-		rad           = 7             // 圆角半径
-		headerBottom  = 11            // 标题栏下边界（含）
-		sepY          = 12            // 标题栏与正文之间的白色分隔线
+		rad            = 7            // 圆角半径
+		headerBottom   = 11           // 标题栏下边界（含）
+		sepY           = 12           // 标题栏与正文之间的白色分隔线
 	)
 
 	// inside 判定像素是否落在圆角矩形内。

@@ -6,7 +6,7 @@
 //
 // 设计约束：
 //   - 全程纯 Go、零 CGO、零外部依赖，便于 go test 覆盖缓动曲线数学。
-//   - 不依赖 platform/win32/app——动画推进由调用方（未来 shell/win32 显隐路径）
+//   - 不依赖 app/ui——动画推进由调用方（或直接使用 mygo ui 的 Animations）
 //     在主线程以 Tick(now) 驱动，避免跨 goroutine 触碰窗口（ADR-02 双循环铁律）。
 package animator
 

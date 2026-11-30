@@ -1,7 +1,9 @@
 # ADR-09：回归 gogpu 主库 —— 两阶段迁移（#361 落地后）
 
 ## Status
-Proposed（2026-08-06，阶段 1 开工时落盘；透明验收通过后转 Confirmed）
+
+**Superseded（已被取代）** — 原 Proposed（2026-08-06）；2026-11-30 起由
+[ADR-10：迁移至 mygo](ADR-10-迁移至mygo.md) 取代。本文件保留作历史决策记录。
 
 ## Context
 

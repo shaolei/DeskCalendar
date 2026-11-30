@@ -4,18 +4,14 @@ import "github.com/coregx/signals"
 
 // Signal 是 DeskCalendar 全局复用的响应式原语。
 //
-// 它是 github.com/coregx/signals.Signal[T] 的类型别名——与 gogpu/ui/state.Signal[T]
-// 指向完全相同的底层类型（gogpu/ui 仅做了 re-export）。因此 UI 层（gogpu/ui）在
-// Phase 4 可直接观察本包产出的 Signal，无需任何转换。
-//
-// 设计约束（ADR-01）：项目直接复用 gogpu/ui 的 Signal 原语、不做二次封装。这里直接
-// 依赖 coregx/signals（而非更重的 gogpu/ui GPU 栈），是为了让基础层保持精简、可离线
-// 零 CGO 构建；类型仍与 gogpu/ui 完全一致（同一版本 v0.1.0）。
+// 它是 github.com/coregx/signals.Signal[T] 的类型别名，纯 Go、零 CGO、可离线
+// 构建。UI 层（mygo/ui，ADR-10）自带「每帧重建视图」的状态模型，不直接消费
+// 本包 Signal；本包主要服务领域事件总线（EventBus）与插件宿主。
 //
 // 线程安全铁律（见 docs/30-State/Signal.md §6）：
-//   - Set / Update 仅允许在主线程（desktop.Run 所在、已 LockOSThread 的线程）调用。
+//   - Set / Update 仅允许在 mygo 主线程（视图/菜单回调）调用。
 //   - Get 为只读，任意线程安全。
-//   - Subscribe / SubscribeForever 注册的回调在主线程派发（由上层 OnUpdate 保证）。
+//   - Subscribe / SubscribeForever 注册的回调在主线程派发。
 type Signal[T any] = signals.Signal[T]
 
 // ReadonlySignal 是 Signal 的只读视图（Get + Subscribe），用于封装——对外暴露只读、

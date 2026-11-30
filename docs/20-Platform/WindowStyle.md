@@ -1,6 +1,9 @@
 # 20-Platform · WindowStyle（窗口样式声明）
 
 > 版本：v1.0-revised（ADR-08 对齐）｜ 最后更新：2026-07-10
+
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文件描述的窗口/渲染/托盘实现已被 **ADR-10（迁移至 mygo）** 取代——自建 Win32 窗口、gg 光栅、gogpu/systray 全部移除；现在的面板由 mygo 的 `Flyout` + 原生控件树实现，详见 `docs/ADR-10-迁移至mygo.md` 与 `docs/90-UI/PanelView.md`。本文件保留作历史设计与领域契约参考。
+
 > 关联：ADR-03（无边框 + 圆角 + 每像素 alpha + DWM 阴影的意图）、ADR-08（降级脱离 gogpu，自拥 Win32 弹窗 + gg）
 > ⚠️ **ADR-08 对齐说明**：2026-07-09 起 ADR-08 转正为唯一主线——彻底脱离 gogpu 上游（含 gogpu/ui、wgpu），窗口改由自拥 `internal/platform/win32` 弹窗（`WS_POPUP` + `WS_EX_TOPMOST`，DIBSection + `WM_PAINT`/`BitBlt`）承载，面板由 `github.com/gogpu/gg`（纯 Go CPU 光栅、零 CGO）即时绘制，再经 `WindowController.Present` 推送。本 `windowstyle` 包因此是一个**独立的样式声明 / 常量模块**，不再映射任何 gogpu 类型，当前也未被 shell/ui 实际 import（见 §1 依赖方向）。
 

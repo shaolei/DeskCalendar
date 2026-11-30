@@ -1,35 +1,22 @@
 module github.com/shaolei/DeskCalendar
 
-go 1.25.0
+go 1.27.3
 
 require (
-	// Phase 0 基础设施依赖：
-	// - coregx/signals：响应式 Signal 原语（gogpu/ui/state.Signal 的类型别名来源，
-	//   同一版本 v0.1.0 保证与未来 UI 层类型统一；纯 Go、零 CGO、可离线构建）。
-	// gogpu 全栈（wgpu）推迟到 Phase 3（shell 装配）再引入，保持 Phase 0 精简。
-	github.com/coregx/signals v0.1.1
-	golang.org/x/sys v0.47.0
-)
-
-require (
+	// 农历/节气/干支换算（纯 Go、MIT、零 CGO）。
 	github.com/6tail/lunar-go v1.4.6
-	github.com/gogpu/gg v0.50.11
-	github.com/gogpu/gogpu v0.49.2
-	github.com/gogpu/gpucontext v0.24.0
-	github.com/gogpu/systray v0.2.6
+	github.com/coregx/signals v0.1.1
+	// UI / 窗口 / 托盘 / 通知 全栈：mygo（纯 Go、零 CGO 的桌面框架）。
+	// 重构说明见 docs/ADR-10-迁移至mygo.md：原 gogpu/gg/自拥 win32 窗口栈
+	// 整体替换为 mygo 的托盘 + flyout 面板 + 原生 UI 控件树。
+	github.com/egoist/mygo v0.10.0
+	golang.org/x/sys v0.48.0
 )
 
-// ADR-09 阶段 1 本地补丁：Windows WM_CLOSE 拒绝后重置 shouldClose，
-// 使弹窗 Alt+F4 走「隐藏」而非销毁主窗口（上游 PR 待提交，合入后移除 replace）。
-replace github.com/gogpu/gogpu => D:\workspace\github\gogpu
-
 require (
-	github.com/go-webgpu/goffi v0.6.3 // indirect
-	github.com/go-webgpu/webgpu v0.5.5 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
-	github.com/gogpu/gputypes v0.5.1 // indirect
-	github.com/gogpu/naga v0.18.0 // indirect
-	github.com/gogpu/wgpu v0.30.36 // indirect
-	golang.org/x/image v0.44.0 // indirect
-	golang.org/x/text v0.40.0 // indirect
+	github.com/ebitengine/purego v0.11.1 // indirect
+	github.com/go-text/typesetting v0.3.5 // indirect
+	golang.org/x/image v0.46.0 // indirect
+	golang.org/x/net v0.59.0 // indirect
+	golang.org/x/text v0.43.0 // indirect
 )
