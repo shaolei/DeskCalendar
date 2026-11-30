@@ -464,3 +464,38 @@ func TestService_FailureKeepsPreviousWithoutCache(t *testing.T) {
 		t.Error("Stale flag should be true")
 	}
 }
+
+// TestService_ForecastFailureKeepsPrevious 验证 Current 成功但 Forecast 单独失败时，
+// 不清空上一轮的预报表（否则天气带会突然只剩当前温度，看起来像数据丢失）。
+func TestService_ForecastFailureKeepsPrevious(t *testing.T) {
+	dir := t.TempDir()
+	s, _ := NewService(Config{Lat: 4, Lng: 4}, dir, time.Minute)
+	s.provider = stubProvider{
+		cur: &Weather{Source: "stub", TempC: 20},
+		fc: []*Weather{
+			{Source: "stub", TempC: 25, LowC: 14},
+			{Source: "stub", TempC: 23, LowC: 13},
+			{Source: "stub", TempC: 21, LowC: 12},
+		},
+	}
+	s.Refresh(context.Background())
+	if got := len(s.Snapshot().Forecast); got != 3 {
+		t.Fatalf("forecast = %d, want 3", got)
+	}
+
+	// 只让 Forecast 失败：Current 仍带 err（stubProvider 共用 err 字段），
+	// 因此用另一个 provider 只返回实况、预报为空来模拟。
+	s.provider = stubProvider{cur: &Weather{Source: "stub", TempC: 21}}
+	s.Refresh(context.Background())
+
+	snap := s.Snapshot()
+	if snap.Status != StatusReady {
+		t.Errorf("status = %v, want Ready (current succeeded)", snap.Status)
+	}
+	if got := len(snap.Forecast); got != 3 {
+		t.Errorf("forecast = %d, want 3 (previous kept when the new list is empty)", got)
+	}
+	if snap.Current == nil || snap.Current.TempC != 21 {
+		t.Errorf("current = %+v, want 21", snap.Current)
+	}
+}

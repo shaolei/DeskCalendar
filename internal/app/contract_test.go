@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestApp_ConstructionDefaults 验证构造期默认值（面板尺寸兜底、未持有托盘/面板、
-// 未处于退出态）。ADR-10 迁移后 app 不再有平台层字段，此测试同时防止回潮。
+// TestApp_ConstructionDefaults 验证构造期默认值（面板尺寸兜底、未持有托盘/面板）。
+// ADR-10 迁移后 app 不再有平台层字段，此测试同时防止回潮。
 func TestApp_ConstructionDefaults(t *testing.T) {
 	a := &app{}
 	if w, h := a.panelSize(); w != DefaultWidth || h != DefaultHeight {
@@ -15,9 +15,6 @@ func TestApp_ConstructionDefaults(t *testing.T) {
 	}
 	if a.panel != nil || a.tray != nil {
 		t.Error("a fresh app must not own a tray or panel before ready()")
-	}
-	if a.quitting.Load() {
-		t.Error("a fresh app must not be quitting")
 	}
 }
 

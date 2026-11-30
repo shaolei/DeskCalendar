@@ -15,7 +15,6 @@ package app
 import (
 	"context"
 	"runtime"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -74,8 +73,6 @@ type app struct {
 
 	// reminder 是待办提醒调度器（注入待办服务时启动）。
 	reminder *todo.ReminderService
-	// quitting 让 OnClose 放行真正的退出（mygo.App.Quit）。
-	quitting atomic.Bool
 	// todos 是待办列表的最近一次映射（点击回写时按 ID 定位领域对象）。
 	todos []*todo.Todo
 }
@@ -117,7 +114,6 @@ func Run(opts Options) error {
 
 	// 关窗即隐藏：面板是常驻托盘应用，真正的退出走托盘「退出」。
 	mygo.App.OnWindowAllClosed(func() {})
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.quitting.Store(true) })
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		if a.tray != nil {
 			a.tray.Destroy()
@@ -153,8 +149,6 @@ func (a *app) ready() {
 	a.tray = tray
 
 	a.refreshModel()
-	a.panel = a.newPanel()
-
 	menu := a.buildMenu()
 	// 左键切换面板、右键弹出菜单。Linux 的 AppIndicator 只支持菜单、不提供点击
 	// 事件与图标位置，故把菜单直接挂到图标上作为唯一入口（面板从屏幕中央弹出）。
@@ -175,8 +169,8 @@ func (a *app) ready() {
 
 	if a.weather != nil {
 		a.weather.SetOnUpdate(func() {
-			if a.panel != nil {
-				a.panel.Update(func() { a.refreshModel() })
+			if p := a.panel; p != nil {
+				p.Update(func() { a.refreshModel() })
 			}
 		})
 		go a.weather.Start(a.ctx)
@@ -203,8 +197,13 @@ func (a *app) panelSize() (int, int) {
 	return w, h
 }
 
-// newPanel 创建一个常驻隐藏的 flyout 面板：贴着托盘图标弹出，点击外部或
-// Escape 由 mygo 负责关闭（Focusable）。
+// newPanel 创建一个 flyout 面板：贴着托盘图标弹出，点图标 / 点外部 / Escape
+// 由 mygo 负责关闭（Focusable）。
+//
+// 每次显示都新建、关闭即销毁（与 mygo 的 menubar-flyout 示例一致）。这样
+// 「点图标关闭」不会与「点图标打开」的时序打架——若复用一个常驻窗口并在
+// OnClose 里 PreventDefault + Hide，图标点击会先关（Hide）再开（Show），
+// 表现为「点了关不掉」。
 func (a *app) newPanel() *mygo.Window {
 	w, h := a.panelSize()
 	panel := mygo.NewFlyout(mygo.FlyoutOptions{
@@ -216,18 +215,14 @@ func (a *app) newPanel() *mygo.Window {
 		Focusable:    true,
 		Shadow:       true,
 		CornerRadius: 12,
-		Hidden:       true,
 		Content: mgo.View(func(c *mgo.Context) {
 			ui.Render(c, &a.model, a.currentTheme(), a.actions())
 		}),
 	})
-	panel.OnClose(func(e *mygo.CloseEvent) {
-		if a.quitting.Load() {
-			return
+	panel.OnClosed(func() {
+		if a.panel == panel {
+			a.panel = nil
 		}
-		// 面板是常驻窗口：关闭请求只隐藏，避免再次点击托盘无面板可显示。
-		e.PreventDefault()
-		panel.Hide()
 	})
 	return panel
 }
@@ -420,21 +415,20 @@ func (a *app) rerender() {
 }
 
 // show 显示面板（锚定到托盘图标由 mygo 负责）。
+// show 显示面板：每次新建一个 flyout（锚定到托盘图标由 mygo 负责）。
 func (a *app) show() {
-	if a.panel == nil {
+	if a.tray == nil {
 		return
 	}
 	a.refreshModel()
+	a.panel = a.newPanel()
 	a.panel.Show()
 }
 
-// toggle 左键点托盘：显示/隐藏面板。
+// toggle 左键点托盘：已显示则关闭，否则新建并显示。
 func (a *app) toggle() {
-	if a.panel == nil {
-		return
-	}
-	if a.panel.IsVisible() {
-		a.panel.Hide()
+	if a.panel != nil {
+		a.panel.Close() // OnClosed 清空 a.panel：关闭即销毁
 		return
 	}
 	a.show()

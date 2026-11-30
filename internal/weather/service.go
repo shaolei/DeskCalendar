@@ -88,7 +88,11 @@ func (s *Service) Refresh(ctx context.Context) {
 	fn := s.onUpdate
 	if err == nil && cur != nil {
 		s.current = cur
-		s.forecast = fc
+		// 预报可能单独失败（Current 成功、Forecast 失败）：此时保留上一轮预报，
+		// 不要用空列表把「今/明/后」三天清空——实况与预报本就同源，只是旧了。
+		if len(fc) > 0 {
+			s.forecast = fc
+		}
 		s.stale = false
 		s.status = StatusReady
 	}
