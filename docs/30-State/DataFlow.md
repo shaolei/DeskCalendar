@@ -2,13 +2,19 @@
 
 > 版本：v1.0-draft ｜ 最后更新：2026-07-07 ｜ 模块：30-State ｜ 子主题：DataFlow
 
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文描述的 `Command` / `Dispatcher` / `Store`
+> 三层已随 `internal/shell`（旧双循环）一并删除。UI 状态现由 mygo 主线程 +
+> `internal/ui` 的 `Model` 承担，`internal/state` 只保留领域事件总线（`EventBus`）
+> 与 `Signal` 原语。本文件保留作历史设计参考。
+
 ## 1. 📦 package 设计
 
-- **包名**：`state`（命令分发逻辑与 Signal/Store 同包，目录 `internal/state`，文件 `command.go` / `dispatcher.go`）。
-- **职责一句话**：定义归一化的 `Command` 载体与 `Dispatcher`，把所有状态变更收敛为"跨线程投递命令 → 主线程消费 → 写 Store(Signal) → UI 重绘"的单向通道，杜绝双向绑定与跨线程直改状态。
+- **包名**：`state`（目录 `internal/state`，当前仅保留 `event.go` / `signal.go`）。
+- **职责一句话**：定义归一化的 `Command` 载体与 `Dispatcher`，把所有状态变更收敛为"跨线程投递命令 → 主线程消费 → 写 Store(Signal) → UI 重绘"的单通道，杜绝双向绑定与跨线程直改状态。
 - **依赖方向**：
-  - 依赖：`coregx/signals`（Signal）、`internal/state` 的 Store、`internal/calendar`/`internal/theme`/`internal/platform`（命令语义所涉及的领域与窗控）。
-  - 被依赖：`internal/shell`（装配 Dispatcher 到 `app.Run` 主循环）、`internal/app`（wire 时创建 Dispatcher）、各 feature（发出命令）。
+  - 依赖：`coregx/signals`（Signal）、`internal/state` 的 Store、`internal/calendar`/`internal/theme`（命令语义所涉及的领域）。
+  - 被依赖：`internal/app`（wire 时创建 Dispatcher）、各 feature（发出命令）。
+- 注（ADR-10）：`internal/shell` 已随旧双循环架构删除；UI 状态现由 mygo 主线程 + `ui.Model` 承担，Dispatcher 仅服务领域事件与插件。
 - **对外暴露的公开符号**：`Command` 接口、`CmdShow`/`CmdHide`/`CmdToggle`/`CmdSelectDate`/`CmdSetViewMode`/`CmdSetTheme`/`CmdSetPosition`/`CmdTick` 等命令类型、`Dispatcher` 接口与 `NewDispatcher`、`Enqueue`（跨线程安全入队）、`Pump`（主线程消费）。
 - **边界**：
   - 归它管：命令定义、跨线程桥接（channel）、主线程消费与分发、错误兜底（非法命令日志）。
@@ -310,7 +316,7 @@ func (d *Dispatcher) apply(cmd Command) {
 }
 ```
 
-装配示例（在 `internal/app` / `internal/shell`）：
+装配示例（在 `internal/app`）：
 
 ```go
 // 跨线程：tray 回调只 Enqueue

@@ -1,8 +1,12 @@
-// Package state 持有进程内响应式状态（Signal/Store）与领域事件总线 EventBus。
+// Package state 持有进程内领域事件总线 EventBus（及 Signal 原语）。
 //
-// 事件总线归属本包（ADR-07a）：核心 feature（calendar/ui/theme/shell）经 state.Publish
+// 事件总线归属本包（ADR-07a）：核心 feature（calendar）经 state.Publish
 // emit 领域事件；插件经 plugin.Host.Subscribe 委托到本总线订阅。依赖方向严格单向：
 // feature → state、plugin → state；plugin 绝不反向编译依赖 feature（依赖倒置铁律）。
+//
+// ADR-10 迁移说明：UI 状态现由 mygo 主线程 + internal/ui 的 Model 承担，
+// 原先面向旧双循环的 Store / Dispatcher / Command / ViewMode 已随 internal/shell
+// 一并删除；本包只保留事件总线与 Signal 原语。
 package state
 
 import (

@@ -2,6 +2,8 @@
 
 > 版本：v1.0-draft（Path D / ADR-08）｜ 最后更新：2026-07-10 ｜ 模块归属：10-Shell ｜ 实际实现包：`internal/ui`
 
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文的 `gogpu` / gg 渲染相关描述已随 **ADR-10（迁移至 mygo）** 作废——视图现由 mygo 原生控件树绘制，字体与图标由 mygo 文本系统 / 主题承接。详见 `docs/ADR-10-迁移至mygo.md` 与 `docs/90-UI/PanelView.md`。
+
 本篇描述 DeskCalendar 面板（360×480 逻辑像素）的**布局几何**如何落地。路径 D（ADR-08）下，
 布局不再是 `gogpu/ui` 的 `Column`/`Row`/`Stack` 容器部件树，而是由 `internal/ui` 用
 `github.com/gogpu/gg`（纯 Go 零 CGO 2D 库）**立即模式绘制**整块面板：固定网格 + 直接光栅。

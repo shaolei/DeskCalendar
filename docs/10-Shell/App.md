@@ -2,6 +2,8 @@
 
 > 版本：v1.0-draft（Path D / ADR-08）｜ 最后更新：2026-07-09 ｜ 模块归属：10-Shell
 
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文件描述的窗口/渲染/托盘实现已被 **ADR-10（迁移至 mygo）** 取代——自建 Win32 窗口、gg 光栅、gogpu/systray 全部移除；现在的面板由 mygo 的 `Flyout` + 原生控件树实现，详见 `docs/ADR-10-迁移至mygo.md` 与 `docs/90-UI/PanelView.md`。本文件保留作历史设计与领域契约参考。
+
 本篇描述 DeskCalendar 的**进程装配层**：如何把平台层托盘（`platform.TrayManager`）、
 窗口层弹窗（`win32.WindowController`，自拥普通弹窗）、`shell` 生命周期状态机接成可运行的
 双循环程序，以及优雅退出机制。`main.go` 只做 wire，不写任何业务。

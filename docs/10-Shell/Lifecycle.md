@@ -1,6 +1,9 @@
 # Lifecycle.md — 应用生命周期状态机（Lifecycle State Machine）
 
 > 版本：v1.0-draft ｜ 最后更新：2026-07-09 ｜ 模块归属：10-Shell ｜ 包名：`shell`（`internal/shell`）
+
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文件描述的窗口/渲染/托盘实现已被 **ADR-10（迁移至 mygo）** 取代——自建 Win32 窗口、gg 光栅、gogpu/systray 全部移除；现在的面板由 mygo 的 `Flyout` + 原生控件树实现，详见 `docs/ADR-10-迁移至mygo.md` 与 `docs/90-UI/PanelView.md`。本文件保留作历史设计与领域契约参考。
+
 > 路径 D / ADR-08 修订版（替代 gogpu.App / gogpu/systray 直接依赖）
 
 本篇描述应用生命周期状态机 `boot → ready → showing → hiding → quit`，以及它与托盘点击事件、channel 命令（`platform.TrayCommand`：`CmdToggle` / `CmdShow` / `CmdHide` / `CmdQuit`）的关系；并说明**状态持久化（退出不丢失配置）**。状态机只在主线程驱动，确保与 `Window` 线程安全边界一致（ADR-02 双循环铁律）。

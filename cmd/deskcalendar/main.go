@@ -1,9 +1,9 @@
 // Command deskcalendar 是 DeskCalendar 进程的入口，仅做装配后交给 app.Run。
 //
-// 路径 D：main 不依赖 gogpu/desktop.Run，只加载配置并启动装配后的双循环。
+// ADR-10：进程模型整体交给 mygo（App.Run 主线程事件循环 + 托盘 + flyout 面板），
+// main 只负责「配置 → 领域服务 → app.Options」的装配。
 //
-// 装配逻辑抽出为 buildOptions，便于在 cmd 包内做集成测试（注入 fake 后复用
-// app.Options 跑通 app.Run 的「菜单退出」端到端路径，见 main_test.go）。
+// 装配逻辑抽出为 buildOptions，便于在 cmd 包内做集成测试。
 package main
 
 import (
@@ -17,15 +17,14 @@ import (
 	"github.com/shaolei/DeskCalendar/internal/app"
 	"github.com/shaolei/DeskCalendar/internal/calendar"
 	"github.com/shaolei/DeskCalendar/internal/infra/config"
-	"github.com/shaolei/DeskCalendar/internal/platform"
 	"github.com/shaolei/DeskCalendar/internal/theme"
 	"github.com/shaolei/DeskCalendar/internal/todo"
 	"github.com/shaolei/DeskCalendar/internal/weather"
 )
 
 func main() {
-	// --minimized：以仅驻托盘模式启动（用于开机自启，见 docs/20-Platform/Startup.md）。
-	// 正常启动（不带该参数）由 app.Run 默认弹窗。
+	// --minimized：以仅驻托盘模式启动（用于开机自启）。
+	// 正常启动（不带该参数）由 app.Run 默认弹面板。
 	minimized := flag.Bool("minimized", false, "以最小化（仅驻托盘）模式启动，用于开机自启")
 	flag.Parse()
 
@@ -40,10 +39,13 @@ func main() {
 	}
 }
 
-// buildOptions 装配生产环境依赖（配置/自启/主题/日历）为 app.Options。
+// buildOptions 装配生产环境依赖（配置/主题/日历/待办/天气）为 app.Options。
 //
-// 各依赖构造失败时降级为 nil/默认，由 app.Run 的 nil 分支使用对应生产默认实现
-// （窗口/托盘仍走真实实现；主题/日历 nil 时菜单开关仅改 config，不渲染）。
+// 各依赖构造失败时降级为 nil，由 app.Run 的 nil 分支跳过对应功能（托盘与面板
+// 仍走真实实现）。
+//
+// 开机自启改由 mygo 的 App.SetOpenAtLogin 负责（跨平台、托盘菜单勾选态与系统
+// 注册表一致），故这里不再装配旧的 platform.StartupManager。
 func buildOptions() app.Options {
 	cfgPath, err := config.DefaultPath()
 	if err != nil {
@@ -55,11 +57,6 @@ func buildOptions() app.Options {
 		cfg = config.Default()
 	}
 
-	// 顶层装配：自启管理器（HKCU Run）与主题供应用（可空——非 Windows/失败时降级）。
-	startup, serr := platform.NewStartupManager()
-	if serr != nil {
-		fmt.Fprintln(os.Stderr, "DeskCalendar: startup manager unavailable:", serr)
-	}
 	themeProvider, terr := theme.NewProvider()
 	if terr != nil {
 		fmt.Fprintln(os.Stderr, "DeskCalendar: theme provider unavailable:", terr)
@@ -71,9 +68,8 @@ func buildOptions() app.Options {
 		fmt.Fprintln(os.Stderr, "DeskCalendar: calendar service unavailable:", cerr)
 	}
 
-	// 天气服务（v1.2 EPIC #149）：默认 Open-Meteo 免 key；config 填 QWeatherKey
-	// 自动切和风（ADR-05b）。零 CGO、纯 stdlib。创建失败（如缓存目录不可写）
-	// 仅日志降级，天气带不显示，不阻塞日历主流程。
+	// 天气服务：默认 Open-Meteo 免 key；config 填 QWeatherKey 自动切和风。
+	// 创建失败（如缓存目录不可写）仅降级，天气带不显示，不阻塞日历主流程。
 	weatherSvc, werr := weather.NewService(weather.Config{
 		QWeatherKey: cfg.Weather.QWeatherKey,
 		Lat:         cfg.Weather.Lat,
@@ -85,8 +81,7 @@ func buildOptions() app.Options {
 		fmt.Fprintln(os.Stderr, "DeskCalendar: weather service unavailable:", werr)
 	}
 
-	// 待办服务（v1.1 EPIC #148）：JSON 文件持久化（离线优先、零 CGO、轻量；
-	// 后续可无缝替换为 SQLite）。与 config.json 同目录存放 todos.json。
+	// 待办服务：JSON 文件持久化（离线优先、零 CGO、轻量）。
 	var todoSvc *todo.Service
 	todosPath := filepath.Join(filepath.Dir(cfgPath), "todos.json")
 	repo, rerr := todo.NewJSONFileRepository(todosPath)
@@ -99,7 +94,6 @@ func buildOptions() app.Options {
 	return app.Options{
 		Config:     &cfg,
 		ConfigPath: cfgPath,
-		Startup:    startup,
 		Theme:      themeProvider,
 		Calendar:   calendarSvc,
 		Weather:    weatherSvc,
@@ -108,7 +102,7 @@ func buildOptions() app.Options {
 }
 
 // weatherCacheDir 返回天气缓存目录（%LocalAppData%/DeskCalendar/weather-cache），
-// 不可用时回退系统临时目录。与 config 目录策略一致（进程重启后可即时降级）。
+// 不可用时回退系统临时目录。
 func weatherCacheDir() string {
 	dir, err := os.UserCacheDir()
 	if err != nil || dir == "" {

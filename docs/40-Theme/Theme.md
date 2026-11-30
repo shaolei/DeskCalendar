@@ -14,7 +14,7 @@
 - **职责一句话**：定义主题数据结构与「当前主题」解析/供给，使 UI 渲染只依赖 `Theme` 值对象，不直接耦合系统取色或配置文件。
 - **依赖方向**：
   - 依赖：`image/color`、`golang.org/x/sys/windows/registry`（纯 Go，读取系统个性化注册表，零 CGO）、`sync`（并发安全）。
-  - 被依赖：`internal/ui`（CalendarView / Settings 等读取 `Theme` 上色）、`internal/shell`（启动时装配 Provider）、`internal/theme` 内 `themejson` / `skin`（加载自定义主题后注入 Provider）。
+  - 被依赖：`internal/ui`（控件树经 `ui.ThemeOf` 读取 `Theme` 上色）、`internal/app`（启动时装配 Provider）、`internal/theme` 内 `themejson` / `skin`（加载自定义主题后注入 Provider）。
 - **对外公开符号**：
   - 类型：`Theme`、`ColorPalette`、`Shadow`、`Scheme`、`ThemeProvider`、`ProviderOption`
   - 函数：`NewProvider(opts ...ProviderOption) (*ThemeProvider, error)`、`WithInitialScheme(s Scheme) ProviderOption`

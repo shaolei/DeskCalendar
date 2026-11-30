@@ -1,5 +1,10 @@
 # ADR-03: 无边框窗口样式（路径 D · gg + 原生分层窗口，完整形态）
 
+> ⚠️ **Superseded（2026-11-30）**：本文描述的 WS_EX_LAYERED / 每像素 alpha /
+> DWM 圆角实现路径已被 [ADR-10：迁移至 mygo](ADR-10-迁移至mygo.md) 取代。
+> 现在面板的圆角与阴影由 mygo `FlyoutOptions{Shadow, CornerRadius}` 提供。
+> 本文件保留作历史决策记录。
+
 **状态**：Revised（路径 D · gg + 原生分层窗口）· 2026-07-08（二次修订，推翻同日「路径 B 降级」）
 **原始状态**：Accepted（POC 验证通过，但基于本地 patch 的 gogpu）
 **日期**：2026-07-08

@@ -11,7 +11,7 @@
 - **职责一句话**：日历领域聚合根，持有"当前选中日期 / 视图模式（月·周）/ 可见范围"，并编排 `LunarService` 与 `HolidayRepository` 产出某日的完整信息（公历 + 农历 + 节气 + 节假日）。
 - **依赖方向**：
   - 依赖：`lunar.LunarService`（同包 `lunar.go`）、`holiday.HolidayRepository`（同包 `holiday.go`）、`internal/state`（经 `bus` 广播 `TopicDateChanged`，ADR-07a feature→state）。
-  - 被依赖：`internal/ui`（CalendarView 调用 `CalendarService` 取数并渲染）、`internal/state`（订阅日期变更）、`internal/shell`（生命周期装配）。
+  - 被依赖：`internal/ui`（`NewMonthModel` / `NewDayDetail` 调用 `CalendarService` 取数）、`internal/state`（订阅日期变更）、`internal/app`（装配与动作编排）。
   - 不依赖：`platform` / `theme` / `ui` / `plugin` 实现（依赖倒置，仅暴露接口，绝不反向 import plugin）。
 - **对外公开符号**：`CalendarService`（接口）、`DayInfo`、`SolarDay`、`ViewMode`（`ViewMonth` / `ViewWeek`）、`NewCalendarService(bus, lunar, holiday, opts...)`、`NewDefaultCalendarService(bus, opts...)`、`WithSelected` / `WithView` / `WithToday`（构造期 Option）。
 - **边界**：

@@ -9,8 +9,9 @@ package assets
 
 import "embed"
 
-//go:embed icon/app.ico theme/default.json
 // FS 持有构建期全局静态资源，嵌入后不可变。
+//
+//go:embed icon/app.ico theme/default.json
 var FS embed.FS
 
 // Icon 返回应用托盘/窗口图标字节（ICO 格式）。

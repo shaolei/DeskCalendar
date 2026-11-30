@@ -3,6 +3,8 @@
 > 模块：`40-Theme` ｜ 文件：`Font.md` ｜ 范围：**Post-MVP（v1.3，图标字体路线图）**
 > 最后更新：2026-07-07
 
+> ⚠️ **历史文档（ADR-10，2026-11-30）**：本文的 `gogpu` / gg 渲染相关描述已随 **ADR-10（迁移至 mygo）** 作废——视图现由 mygo 原生控件树绘制，字体与图标由 mygo 文本系统 / 主题承接。详见 `docs/ADR-10-迁移至mygo.md` 与 `docs/90-UI/PanelView.md`。
+
 本文定义 DeskCalendar 的**字体资源策略**：以 `go:embed` 嵌入 `ttf/otf` 字体，覆盖中日韩（CJK）字形，定义字体回退（fallback）链，并与 `github.com/gogpu/gg` 的文本渲染对接（经 `gg.LoadFontFace` 注册）。字体嵌入属 **Post-MVP（v1.3）**——MVP 阶段复用系统字体即可满足日历基础显示；v1.3「图标字体」路线图要求自带字体以保证跨机器观感一致。
 
 ---

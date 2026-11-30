@@ -5,7 +5,7 @@
 // 存储/通知实现替换（接口隔离、可逆）。
 //
 // 关于运行时的关键事实（与 60-Todo 设计文档的差异说明）：
-//   - 设计文档假设 internal/state 的 Signal 流转与 gogpu/ui 控件树；但本仓运行时
+//   - 设计文档假设 internal/state 的 Signal 流转与声明式控件树；本仓运行时
 //     （路径 D / ADR-08）使用 gg 即时模式光栅化 + Model 快照重渲，并不存在
 //     internal/state 的运行时依赖。因此本包不向 state 广播，仅暴露 TodoService /
 //     ReminderService 供 app 在重渲时按需读取。

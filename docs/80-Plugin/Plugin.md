@@ -19,7 +19,7 @@ internal/plugin  ──依赖──▶  internal/ui       (注册 Panel，仅引
 internal/plugin  ──依赖──▶  internal/infra/log (统一日志)
 internal/plugin  ──依赖──▶  internal/todo       (共享 SQLite 句柄/文件，持久化 plugin_state)
 internal/plugin  ◀─依赖──   internal/app       (app 启动时装载插件，依赖倒置：app 调用 plugin，plugin 不反向依赖 app)
-internal/plugin  ◀─依赖──   internal/shell     (Lifecycle 协同启用列表)
+internal/plugin  ◀─依赖──   internal/app       (装配期注册宿主、协同启用列表)
 ```
 
 - **对外暴露的公开符号**：

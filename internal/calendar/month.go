@@ -5,7 +5,7 @@ import "time"
 // Cell 月网格单格。
 type Cell struct {
 	Date           time.Time
-	InCurrentMonth bool      // 是否属于当前月（补位格=false）
+	InCurrentMonth bool // 是否属于当前月（补位格=false）
 	IsToday        bool
 	IsSelected     bool
 	Lunar          LunarInfo   // 来自 LunarService（未注入则为空值）
@@ -24,9 +24,9 @@ type MonthGrid struct {
 
 // GridOptions 网格生成选项。
 type GridOptions struct {
-	Today     time.Time        // 用于判定 IsToday，默认 time.Now()
-	Selected  time.Time        // 用于判定 IsSelected
-	Lunar     LunarService     // 注入农历服务（可 nil）
+	Today     time.Time         // 用于判定 IsToday，默认 time.Now()
+	Selected  time.Time         // 用于判定 IsSelected
+	Lunar     LunarService      // 注入农历服务（可 nil）
 	Holiday   HolidayRepository // 注入节假日仓储（可 nil）
 	WeekStart time.Weekday      // 周起始（time.Sunday / time.Monday）
 }

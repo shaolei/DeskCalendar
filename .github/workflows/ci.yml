@@ -12,13 +12,16 @@ on:
 # 最小权限：默认无权限；仅 release job 需 contents:write 上传 GitHub Release（N2 收口，避免 lint/test/build 三 job 过宽授权）。
 permissions: {}
 
-# 零 CGO 贯穿全链路（ADR-06）：lint/test/build 均不编译 cgo 依赖（goffi/wgpu），
+# 零 CGO 贯穿全链路（ADR-06）：lint/test/build 均不编译 cgo 依赖，
 # 与构建期 CGO_ENABLED=0 一致，避免 Linux runner 默认 CGO=1 编译传递 cgo 包导致失败。
-# R1 修复后 go.mod 已直连 GitHub 真实语义化版本（gg/systray/goffi/signals/lunar-go 等），
-# 并删除 vendor/；故不再强制 -mod=vendor，依赖经 go.sum + GOPROXY 从模块代理拉取（B1 方案已废弃）。
+# ADR-10 迁移后直接依赖仅 2 个（github.com/egoist/mygo、6tail/lunar-go），
+# 无本地 replace、无 vendor/；依赖经 go.sum + GOPROXY 从模块代理拉取。
 env:
   CGO_ENABLED: "0"
   GOPROXY: "https://proxy.golang.org,direct"
+  # mygo 要求 go 1.27.3；setup-go 用 go-version-file 读取 go.mod 后，GOTOOLCHAIN
+  # 保证在 runner 未预装该版本时自动下载。
+  GOTOOLCHAIN: "auto"
 
 jobs:
   # ── lint：go vet（零 CGO 静态检查，官方标准质量门）──

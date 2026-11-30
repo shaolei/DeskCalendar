@@ -159,7 +159,7 @@ func TestEmbedHolidayRepository_Real2026Schedule(t *testing.T) {
 	// 调休补班（占位稿缺 01-04、误写 09-26）。
 	for _, tc := range []struct {
 		m, d int
-		name  string
+		name string
 	}{
 		{1, 4, "元旦补班"}, {2, 14, "春节补班"}, {2, 28, "春节补班"},
 		{5, 9, "劳动节补班"}, {9, 20, "国庆节补班"}, {10, 10, "国庆节补班"},
