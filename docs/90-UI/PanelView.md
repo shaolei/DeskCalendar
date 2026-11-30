@@ -228,8 +228,9 @@ stateDiagram-v2
     Painted --> TreeBuilt: 天气/主题/跨午夜 → Invalidate
 ```
 
-- 面板是常驻 flyout：隐藏不销毁，重建只发生在状态变更后。
-- 关闭请求被 `OnClose` 拦截为隐藏；真正退出走托盘菜单。
+- 面板**每次显示新建、关闭即销毁**（`app.newPanel` + `OnClosed` 清空引用）。
+  不要把它做成常驻窗口再在 `OnClose` 里 `PreventDefault` + `Hide`：托盘图标点击会先
+  关闭（Hide）再打开（Show），表现为「点图标关不掉」。真正退出走托盘菜单 `App.Quit()`。
 
 ---
 
