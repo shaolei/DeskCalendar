@@ -2,14 +2,17 @@
 
 > 模块：`100-Release` → `CI` ｜ **MVP 发布必需（v1.0）**
 > 版本：v1.0-draft ｜ 最后更新：2026-07-07
-> 关联：`02-开发规范.md`、`Build.md`、`ADR-06`（Go 1.25+）
+> 关联：`02-开发规范.md`、`Build.md`、`ADR-06`（Go 1.27.3+）
 
 ---
 
 ## 1. 📦 package 设计
 
 - **包名 / 目录**：CI 不是 Go 运行时包，而是仓库根的 **`Makefile` + `.github/workflows/ci.yml` + `scripts/` 脚本集合**（配置即代码，logical module 记为 `ci`）。其中 `scripts/ci-build.sh` 调用 `Build.md` 定义的 `build` 包编译逻辑。
-- **职责一句话**：在 Go 1.25 环境下跑 `golangci-lint` + 单测 + windows 双架构构建矩阵，上传产物，并在打 tag 时产出 Release 产物。
+- **职责一句话**：在 Go 1.27.3 环境下跑 `go vet` + 单测 + windows 双架构构建矩阵，上传产物，并在打 tag 时产出 Release 产物。
+- **lint 门禁现状（ADR-10 迁移后核实）**：实际启用的是 `go vet ./...`（见 `.github/workflows/ci.yml`
+  注释——golangci-lint v6 仅解析到基于 go1.24 的 v1.64.8、v2 配置格式与现有 `.golangci.yml`
+  不兼容，升级留待后续）。下文出现的 `golangci-lint` 属规划态，未在 CI 中运行。
 - **依赖方向**：
   - `ci` 依赖：`build` 包（消费其交叉编译约定）、`golangci-lint`、`actions/setup-go@v5`、`actions/upload-artifact`、`softprops/action-gh-release`。
   - 被依赖：Release 流程（见 `Package.md` 安装包生成通常在 tag 后由另一条 workflow/手动触发，CI 负责产出裸 exe 产物）。

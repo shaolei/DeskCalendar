@@ -8,12 +8,12 @@
 
 ## 1. 📦 package 设计
 
-- **包名 / 目录**：打包逻辑放在仓库根 **`build/packaging`** 子包（`github.com/shaolei/DeskCalendar/build/packaging`）；NSIS 安装脚本位于 `build/nsis/installer.nsi`。`build` 为 `100-Release` 约定的构建根包（见 `_模板与写作规范.md` 已拍板决策与 `03-项目目录规范.md`）。开机自启注册归 `internal/platform/startup`（见 `20-Platform/Startup.md`）；安装器在 `AutoStart` 勾选时于**安装期**即写入 `HKCU\...\Run`（值格式与 `startup.intendedValue()` 对齐），实现「装完即自启」，运行期用户仍可在设置中经 `startup` 改写/关闭该值。
+- **包名 / 目录**：打包逻辑放在仓库根 **`build/packaging`** 子包（`github.com/shaolei/DeskCalendar/build/packaging`）；NSIS 安装脚本位于 `build/nsis/installer.nsi`。`build` 为 `100-Release` 约定的构建根包（见 `_模板与写作规范.md` 已拍板决策与 `03-项目目录规范.md`）。开机自启注册归 `mygo.App.SetOpenAtLogin`（见 `20-Platform/Startup.md`）；安装器在 `AutoStart` 勾选时于**安装期**即写入 `HKCU\...\Run`（值格式与 `startup.intendedValue()` 对齐），实现「装完即自启」，运行期用户仍可在设置中经 `startup` 改写/关闭该值。
 - **职责一句话**：把 `Build.md` 产出的单一 exe 封装为（a）安装到 `%LocalAppData%\DeskCalendar` 的单文件 NSIS 安装包，与（b）免安装便携版（单 exe 的 zip）；并确保开机自启能力可用。
 - **依赖方向**：
   - `build/packaging` 依赖：`build`（读取产物路径）、`archive/zip`（标准库，便携版）、外部 `makensis`（NSIS 编译器）。
   - 被依赖：Release 流程（CI tag 后调用生成安装包）。
-  - 与 `internal/platform/startup` 协作：安装器安装期写一次 `HKCU\...\Run`（`AutoStart` 勾选时），运行期自启的开启/关闭由 `startup` 管理；二者写同一注册表键，`startup.sameStartupValue` 归一化比对，值格式差异不影响判定。
+  - 与 `mygo.App.SetOpenAtLogin` 协作：安装器安装期写一次 `HKCU\...\Run`（`AutoStart` 勾选时），运行期自启的开启/关闭由 `startup` 管理；二者写同一注册表键，`startup.sameStartupValue` 归一化比对，值格式差异不影响判定。
 - **对外公开符号**：`InstallConfig`（安装目标/快捷方式选项）、`Packager` 接口、`NSISPackager`、`PortablePackager`、`Package(ctx, cfg) (string, error)`。
 - **边界**：
   - 归它管：安装包脚本生成、便携 zip、产物命名与校验。
@@ -150,7 +150,7 @@ type InstallConfig struct {
 	CreateDesktopShortcut bool
 	CreateStartMenu       bool
 	// AutoStart 控制 NSIS 页面是否默认勾选；勾选时安装器在安装期即写 HKCU\...\Run
-	// （值格式与 internal/platform/startup.intendedValue() 对齐），实现「装完即自启」。
+	// （值格式与 mygo.App.SetOpenAtLogin.intendedValue() 对齐），实现「装完即自启」。
 	AutoStart bool
 }
 

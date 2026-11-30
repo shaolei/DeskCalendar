@@ -12,7 +12,7 @@
 - **包名 / 目录**：运行期更新器放在 **`internal/updater`**（`github.com/shaolei/DeskCalendar/internal/updater`）。构建相关逻辑（manifest 生成）仍归 `build`，但更新器本身是**运行时 feature 包**（非 `build/`），因为它在应用进程内调度下载、校验、重启。
 - **职责一句话**：在启动/定时触发时检查远端更新清单，静默后台下载增量包，用 Ed25519 签名校验，校验通过后替换二进制并重启应用，**不丢失用户配置**。
 - **依赖方向**：
-  - `internal/updater` 依赖：`build`（读 `Info().Version` 做版本比较）、`internal/infra/config`（读写更新偏好与配置路径）、`internal/infra/fs`（原子替换 exe）、`internal/platform/startup`（重启进程）、`crypto/ed25519`（标准库，纯 Go 零 CGO）、`net/http`（标准库）。
+  - `internal/updater` 依赖：`build`（读 `Info().Version` 做版本比较）、`internal/infra/config`（读写更新偏好与配置路径）、`internal/infra/fs`（原子替换 exe）、`mygo.App.SetOpenAtLogin`（重启进程）、`crypto/ed25519`（标准库，纯 Go 零 CGO）、`net/http`（标准库）。
   - 被依赖：`internal/app`（生命周期在启动/定时钩子里调用 updater）。
   - 不依赖 UI 包；通过 `state` 的 `Signal` 向 UI 广播更新状态（见 §6）。
 - **对外公开符号**：`Updater` 接口、`UpdateManifest` / `TargetArtifact` 结构、`State`（更新状态机）、`DefaultUpdater` 实现。
