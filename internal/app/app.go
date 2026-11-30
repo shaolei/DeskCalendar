@@ -72,6 +72,8 @@ type app struct {
 	panel *mygo.Window
 	model ui.Model
 
+	// reminder 是待办提醒调度器（注入待办服务时启动）。
+	reminder *todo.ReminderService
 	// quitting 让 OnClose 放行真正的退出（mygo.App.Quit）。
 	quitting atomic.Bool
 	// todos 是待办列表的最近一次映射（点击回写时按 ID 定位领域对象）。
@@ -122,6 +124,9 @@ func Run(opts Options) error {
 		}
 		if a.weather != nil {
 			a.weather.Stop()
+		}
+		if a.reminder != nil {
+			_ = a.reminder.Stop()
 		}
 		a.cancel()
 		_ = config.Save(a.cfgPath, *a.cfg)
@@ -176,9 +181,12 @@ func (a *app) ready() {
 		})
 		go a.weather.Start(a.ctx)
 	}
+	a.startReminders()
 	a.startMidnightRefresh()
 
-	if !a.opts.StartMinimized {
+	// 启动即显隐策略：开机自启（mygo 的 Run 项会带 --mygo-opened-at-login 启动）
+	// 或显式 --minimized 时只驻托盘，等用户点图标才弹面板；正常启动直接弹面板。
+	if !a.opts.StartMinimized && !mygo.App.WasOpenedAtLogin() {
 		a.show()
 	}
 }
