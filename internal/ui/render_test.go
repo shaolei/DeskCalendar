@@ -108,20 +108,28 @@ func loadPNG(path string) (image.Image, error) {
 }
 
 // TestRenderTodoGolden 渲染待办视图并校验非空白（交互态 Tab=1）。
+// `-update` 时同时写出视觉基线，便于人工核对待办行的排版。
 func TestRenderTodoGolden(t *testing.T) {
 	m := testModel(t)
 	m.ShowTodo = true
 	m.Tab = 1
 	m.ViewMode = ViewTodo
+	due := time.Date(2026, 7, 24, 15, 0, 0, 0, time.Local)
 	m.Todos = []*TodoItem{
 		{ID: "a", Title: "写周报", Done: true},
-		{ID: "b", Title: "团队周会"},
+		{ID: "b", Title: "团队周会", Due: &due, Overdue: true},
+		{ID: "c", Title: "买牛奶"},
 	}
 	img := mgo.Render(func(c *mgo.Context) {
 		Render(c, m, nil, Actions{})
 	}, DefaultWidth, DefaultHeight, 1)
 	if !hasInk(img) {
 		t.Fatal("rendered todo view is blank")
+	}
+	if *updateGolden {
+		path := filepath.Join(testdataDir(t), "todo-golden.png")
+		writePNG(t, path, img)
+		t.Logf("updated golden: %s", path)
 	}
 }
 

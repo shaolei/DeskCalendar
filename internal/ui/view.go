@@ -209,13 +209,14 @@ func todoList(c *mgo.Context, m *Model, t *mgo.Theme, act Actions) {
 			active++
 		}
 	}
-	mgo.Row(c).AlignItems(mgo.Center).Children(func() {
-		mgo.Text(c, "待办").FontSize(16).Bold()
-		mgo.Spacer(c)
-		if active > 0 {
-			mgo.Textf(c, "%d 项待完成", active).FontSize(11).TextColor(t.TextMuted)
-		}
-	})
+	// 标题已由 Tab 条给出「待办」，这里只补一行数量，省掉重复标题。
+	if len(m.Todos) > 0 {
+		mgo.Row(c).AlignItems(mgo.Center).Children(func() {
+			mgo.Spacer(c)
+			mgo.Textf(c, "%d 项待完成 / 共 %d 项", active, len(m.Todos)).
+				FontSize(11).TextColor(t.TextMuted)
+		})
+	}
 
 	mgo.Scroll(c.Key("todo-scroll")).Grow(1).Children(func() {
 		if len(m.Todos) == 0 {
@@ -259,8 +260,17 @@ func todoRow(c *mgo.Context, m *Model, t *mgo.Theme, act Actions, it *TodoItem) 
 			}
 			mgo.Text(c, it.Due.Format("01-02 15:04")).FontSize(10).TextColor(dueColor)
 		}
-		if mgo.Button(c.Key("del-"+it.ID), "✕").Label("删除 "+it.Title).Clicked() && act.RemoveTodo != nil {
+		// 删除按钮用无底色的按钮基座，避免默认按钮的大内边距占满整行。
+		del := mgo.ButtonBase(c.Key("del-"+it.ID)).
+			Label("删除 "+it.Title).Padding(2, 6).Radius(t.Radius)
+		if del.Hovered() {
+			del.Background(t.Danger.Alpha(0.12))
+		}
+		if del.Clicked() && act.RemoveTodo != nil {
 			act.RemoveTodo(it.ID)
 		}
+		del.Children(func() {
+			mgo.Text(c, "✕").FontSize(12).TextColor(t.TextMuted)
+		})
 	})
 }
