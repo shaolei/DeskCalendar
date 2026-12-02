@@ -12,6 +12,15 @@ import (
 const (
 	DefaultWidth  = 380
 	DefaultHeight = 520
+
+	// navButtonWidth 是顶栏「‹ / ›」导航按钮的固定宽度。
+	//
+	// 取 36 而非更窄的值，是因为 mygo v0.11.1 起给 Button 的标签加了
+	// SingleLine（单行 + 超宽即省略号截断）：当按钮内容区宽度小于省略号宽度时，
+	// 截断逻辑会返回空行，字形整个消失（v0.10.0 无此行为）。默认 padding 左右各
+	// 14 DIP，字形约 4.4 DIP，实测 Width ≥ 36 才稳定显示；Width ≤ 34 会空白。
+	// 若将来 mygo 修好该回归（窄宽度不再丢字形），可安全调小。
+	navButtonWidth = 36
 )
 
 // Actions 是视图向上层（app）回报的用户意图。
@@ -64,10 +73,10 @@ func header(c *mgo.Context, m *Model, t *mgo.Theme, act Actions) {
 	mgo.Row(c).Gap(6).AlignItems(mgo.Center).Children(func() {
 		mgo.Textf(c, "%d年%d月", m.Year, int(m.Month)).FontSize(20).Bold()
 		mgo.Spacer(c)
-		if mgo.Button(c.Key("prev-month"), "‹").Label("上一月").Width(32).Clicked() && act.PrevMonth != nil {
+		if mgo.Button(c.Key("prev-month"), "‹").Label("上一月").Width(navButtonWidth).Clicked() && act.PrevMonth != nil {
 			act.PrevMonth()
 		}
-		if mgo.Button(c.Key("next-month"), "›").Label("下一月").Width(32).Clicked() && act.NextMonth != nil {
+		if mgo.Button(c.Key("next-month"), "›").Label("下一月").Width(navButtonWidth).Clicked() && act.NextMonth != nil {
 			act.NextMonth()
 		}
 		if mgo.Button(c.Key("today"), "今天").Label("回到今天").Clicked() && act.GoToToday != nil {

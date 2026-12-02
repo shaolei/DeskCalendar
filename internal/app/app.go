@@ -73,6 +73,8 @@ type app struct {
 
 	// reminder 是待办提醒调度器（注入待办服务时启动）。
 	reminder *todo.ReminderService
+	// releaseFast 交还「保持全速」的持有（见 keepRunning），退出时调用。
+	releaseFast func()
 	// todos 是待办列表的最近一次映射（点击回写时按 ID 定位领域对象）。
 	todos []*todo.Todo
 }
@@ -123,6 +125,9 @@ func Run(opts Options) error {
 		}
 		if a.reminder != nil {
 			_ = a.reminder.Stop()
+		}
+		if a.releaseFast != nil {
+			a.releaseFast()
 		}
 		a.cancel()
 		_ = config.Save(a.cfgPath, *a.cfg)
@@ -177,6 +182,7 @@ func (a *app) ready() {
 	}
 	a.startReminders()
 	a.startMidnightRefresh()
+	a.keepRunning()
 
 	// 启动即显隐策略：开机自启（mygo 的 Run 项会带 --mygo-opened-at-login 启动）
 	// 或显式 --minimized 时只驻托盘，等用户点图标才弹面板；正常启动直接弹面板。
@@ -185,7 +191,17 @@ func (a *app) ready() {
 	}
 }
 
-// panelSize 返回面板尺寸（含默认值兜底）。
+// keepRunning 让应用在面板隐藏时仍保持全速运行。
+//
+// 本应用是常驻托盘的应用：面板通常不可见，而后台仍在跑天气刷新（30 分钟一次）
+// 与待办提醒扫描（30 秒一次）。Windows 会像 macOS 的 App Nap 一样，把「看不见的
+// 进程」降频并挪到混合架构的能效核上，导致提醒延迟、跨午夜刷新漂移。
+// mygo 的 Power.KeepRunning 正是为此提供的（v0.11.1 起在 Windows 上真正生效）。
+//
+// release 在退出时调用，把节流交还给系统。
+func (a *app) keepRunning() {
+	a.releaseFast = mygo.Power.KeepRunning("DeskCalendar 的后台刷新与提醒")
+}
 func (a *app) panelSize() (int, int) {
 	w, h := a.opts.Width, a.opts.Height
 	if w <= 0 {

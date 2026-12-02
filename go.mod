@@ -9,7 +9,7 @@ require (
 	// UI / 窗口 / 托盘 / 通知 全栈：mygo（纯 Go、零 CGO 的桌面框架）。
 	// 重构说明见 docs/ADR-10-迁移至mygo.md：原 gogpu/gg/自拥 win32 窗口栈
 	// 整体替换为 mygo 的托盘 + flyout 面板 + 原生 UI 控件树。
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v0.11.1
 	golang.org/x/sys v0.48.0
 )
 

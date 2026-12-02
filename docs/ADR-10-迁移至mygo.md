@@ -28,7 +28,7 @@ ADR-03 → ADR-08 → ADR-09 是本项目围绕「窗口 + 渲染 + 托盘」的
   「画在哪、点哪」对齐，两边各写一份坐标公式）。
 - **测试**：像素级验收只能靠截图肉眼比对，交互路径无法在 `go test` 中断言。
 
-`github.com/egoist/mygo`（本次引入，v0.10.0）正好覆盖这三块：纯 Go、零 CGO 的
+`github.com/egoist/mygo`（本次引入 v0.10.0，现升级至 v0.11.1）正好覆盖这三块：纯 Go、零 CGO 的
 桌面框架，提供托盘图标、flyout 面板、原生 UI 控件树（flexbox 布局、日历控件、
 输入框、表格、无障碍树），以及可离屏运行的 `ui.Tester`。
 
@@ -39,7 +39,8 @@ ADR-03 → ADR-08 → ADR-09 是本项目围绕「窗口 + 渲染 + 托盘」的
 
 具体决策（逐项）：
 
-1. **依赖**：`github.com/egoist/mygo v0.10.0`（模块代理可取，无需本地 replace）。
+1. **依赖**：`github.com/egoist/mygo v0.11.1`（模块代理可取，无需本地 replace）。
+   升级记录见 [附录：v0.11.1 升级](#附录v0111-升级2026-12-02)。
    Go 版本随 mygo 升到 `1.27.3`（`go.mod`），工具链经 `GOTOOLCHAIN=auto` 自动拉取。
 2. **窗口形态**：`mygo.NewFlyout`（`Tray` 锚定 + `PlacementBottom` + `Focusable`
    + `Shadow` + `CornerRadius`）。放弃 `NewWindow`，因为 flyout 原生就实现了本
@@ -124,3 +125,43 @@ ADR-03 → ADR-08 → ADR-09 是本项目围绕「窗口 + 渲染 + 托盘」的
   天气带因无网络显示「天气暂不可用」降级占位。
 - 离屏渲染截图见 `internal/ui/testdata/calendar-golden.png`（`go test
   ./internal/ui -run TestRenderCalendarGolden` 可复现）。
+
+---
+
+## 附录：v0.11.1 升级（2026-12-02）
+
+从 `v0.10.0` 升到 `v0.11.1`（上游 448 个提交）。**无需架构级重构**：本项目用到的
+公开 API（`App.*` / `NewTray` / `TrayOptions` / `NewFlyout` / `FlyoutOptions` /
+`NewMenu` / `MenuItem` / `NewNotification`，以及 `ui` 的 `Column`/`Row`/`Grid`/
+`Text`/`Button`/`Checkbox`/`Tabs`/`TextInput`/`Scroll`/`NewTester`/`Render` 等）
+签名全部未变，升级后 `go build` / `go vet` / `go test` 零改动即可通过。
+
+### 采用的改进
+
+| 上游改动 | 对本项目的影响 |
+|---|---|
+| `power: keep a Windows app at full speed while it runs out of sight (#2197)` — `Power.KeepRunning` 在 Windows 上从空实现变为真正调用 `SetProcessInformation(ProcessPowerThrottling)` | **已采用**：常驻托盘应用的面板通常不可见，而后台仍在跑天气刷新（30 min）与待办提醒扫描（30 s）。Windows 会把「看不见的进程」降频并挪到能效核，导致提醒延迟。`app.keepRunning()` 在就绪时持有，退出时 `release` 交还系统 |
+
+### 需要本地规避的上游回归
+
+**`Button` 在 `Width ≤ 34` 时丢失标签字形**（v0.10.0 正常，v0.11.1 起出现）。
+
+- 根因：v0.11.1 新增了 `internal/text/layout.go` 的单行溢出截断——`SingleLine`
+  会在「整行宽度 > 可用宽度」时调用 `ellipsize`；而 `ellipsize` 在
+  `省略号宽度 > 可用宽度` 时直接返回空行（`shapedLine{start: start, end: start}`）。
+  `Button` 内部给标签强制加 `SingleLine()`，于是窄按钮的文字被整段丢弃。
+- 实测边界：默认按钮左右 padding 各 14 DIP，字形 `›` 宽约 4.42 DIP，故
+  `Width ≥ 36` 正常，`Width ≤ 34` 空白（`Width(40)`、`MinWidth(32)`、不设宽度均正常）。
+- 规避：顶栏 `‹ / ›` 导航按钮宽度从 32 改为常量 `navButtonWidth = 36`
+  （见 `internal/ui/view.go`）。这是**上游行为回归**，不是本项目的用法错误；
+  若上游修复，可安全调回 32。
+
+### 升级验证
+
+- `CGO_ENABLED=0`：`go build` / `go vet` / `go test ./...` 全绿；
+  `gofmt -l` 干净；交叉编译 windows amd64+arm64、linux amd64 均通过。
+- `go.mod` 仅 `github.com/egoist/mygo v0.10.0 → v0.11.1`，无新增直接/传递依赖。
+- 视觉基线：升级本身只造成 24–26 个像素差异（即上述 `‹ ›` 字形丢失）；规避后
+  重新生成 `internal/ui/testdata/{calendar,todo}-golden.png`。
+- 真机（Windows 11）：托盘图标正常，面板贴通知区上方弹出，箭头可见可点，
+  网格/农历/节气/底栏/天气降级占位均正常。
